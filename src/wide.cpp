@@ -80,6 +80,25 @@ void init_wide() {
         for (int i = 0; i < 24; i++) // its shadow
             flat(-24 + i, 0, 1, 480, i * 5 << 24), flat(663 - i, 0, 1, 480, i * 5 << 24);
     });
+    // The camera only asks for walls straight between itself and Harry, and then slides along them so closely that it looks
+    // into them. Ours has a body: a box that must fit on the way.
+    hook("CheckCollisionWithWorld", "BaseCam", [](Call &k) {
+        k.go();
+        if (old_look) return;
+        static u32 check = export_addr("Engine", "?SingleLineCheck@ULevel@@UAEHAAUFCheckResult@@PAVAActor@@ABVFVector@@2KV4@E@Z"), hit = gmalloc(64), from = gmalloc(12);
+        u32 to = var(k.self, "vDestPosition"), target = var(obj(k.self, "CamTarget"), "Location"), harry = player();
+        const float body = 11;
+        u32 half;
+        memcpy(&half, &body, 4), memcpy(&M8(from), &M8(target), 12);
+        memset(&M8(hit), 0, 64), F32(hit + 36) = 1;
+        if (guest_call(check, {hit, harry, to, from, 4 /* the level itself */, half, half, half, 0}, obj(harry, "XLevel"))) return;
+        float t = SDL_clamp(F32(hit + 36), 0.f, 1.f), way = 0;
+        for (int i = 0; i < 3; i++) {
+            float a = F32(from + 4 * i), d = (F32(to + 4 * i) - a) * t;
+            F32(to + 4 * i) = a + d, way += d * d;
+        }
+        F32(var(k.self, "fDestLookAtDistance")) = F32(var(k.self, "fCurrLookAtDistance")) = sqrtf(way);
+    });
     hook("DrawText", "CutSceneManager", [](Call &k) {
         if (old_look) return k.go();
         words[0] = text(k.self, "strText"), words[1] = text(k.self, "strCutCommentText"), hurrying = flag(k.self, "bShowFF"); // menu.cpp writes them

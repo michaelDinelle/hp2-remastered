@@ -6,13 +6,14 @@
 #include "menu.h"
 #include "video.h"
 #include "gl.h"
+#include "touch.h"
 #include "native.h"
 #include <unordered_map>
 #include <unordered_set>
 
 enum { // how a surface is drawn: Unreal's PolyFlags
     PF_Invisible = 1, PF_Masked = 2, PF_Translucent = 4, PF_Modulated = 0x40, PF_NoSmooth = 0x800,
-    PF_Shade = 0x800000, PF_Highlighted = 0x10000000, PF_Fog = 0x40000000, PF_Occlude = 0x80000000u
+    PF_Shade = 0x800000, PF_Highlighted = 0x10000000, PF_Fog = 0x40000000, PF_Occlude = 0x80000000u, PF_Melts = 0x02000000 /* ours */
 };
 extern int shift_x;
 bool in_corner; // a picture of the heads-up display
@@ -42,7 +43,7 @@ u32 viewport;
 int width = 640, height = 480;
 static int scale = getenv("COS_SCALE") ? atoi(getenv("COS_SCALE")) : 2;
 static SDL_GLContext context;
-static GLuint program, vao, vbo, world, world_color, world_depth, u_use, white; // world: the picture with four samples a point, for smooth edges
+static GLuint program, vao, vbo, world, world_color, world_depth, u_use, u_melt, white; // world: the picture with four samples a point, for smooth edges
 GLuint canvas, canvas_color;
 int canvas_w, canvas_h;
 static std::vector<Vertex> batch;
@@ -71,16 +72,20 @@ static void start_gl() {
     if (!context) fatal("no OpenGL: %s", SDL_GetError());
     SDL_GL_SetSwapInterval(hidden ? 0 : 1);
     logf_("drawing with %s\n", glGetString(GL_RENDERER));
-    by_hand = getenv("COS_SLOW") || strstr((const char *)glGetString(GL_RENDERER), "Software"); // simulators have no graphics chip
+    by_hand = strstr((const char *)glGetString(GL_RENDERER), "Software"); // simulators have no graphics chip
     GLuint v = compile(GL_VERTEX_SHADER, GLSL R"(layout(location=0) in vec4 p; layout(location=1) in vec4 c; layout(location=2) in vec4 f;
 layout(location=3) in vec4 a; layout(location=4) in vec4 b;
 out vec4 color, fog, ta, tb;
 void main() { gl_Position = p; color = c; fog = f; ta = a; tb = b; })");
-    GLuint f = compile(GL_FRAGMENT_SHADER, GLSL R"(uniform sampler2D t0, t1, t2, t3; uniform ivec4 use; // light, macro picture, fog; .w: leave out clear points
+    GLuint f = compile(GL_FRAGMENT_SHADER, GLSL R"(uniform sampler2D t0, t1, t2, t3; uniform float melt; uniform ivec4 use; // light, macro picture, fog; .w: leave out clear points
 in vec4 color, fog, ta, tb; out vec4 o;
 void main() {
     vec4 t = texture(t0, ta.xy);
-    if (use.w != 0 && t.a < 0.5) discard;
+    if ((use.w & 1) != 0 && t.a < 0.5) discard;
+    if ((use.w & 2) != 0) { // what comes too near the eye melts away instead of being cut open
+        float near = smoothstep(melt * 0.25, melt, 1.0 / gl_FragCoord.w);
+        if (near < 1.0 && near <= fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))))) discard;
+    }
     o = t * color;
     if (use.y != 0) o.rgb *= texture(t2, tb.xy).rgb * 2.0;
     if (use.x != 0) o.rgb *= texture(t1, ta.zw).rgb * 2.0;
@@ -94,7 +99,7 @@ void main() {
         char n[] = {'t', (char)('0' + i), 0};
         glUniform1i(glGetUniformLocation(program, n), i);
     }
-    u_use = glGetUniformLocation(program, "use");
+    u_use = glGetUniformLocation(program, "use"), u_melt = glGetUniformLocation(program, "melt");
     glGenVertexArrays(1, &vao), glBindVertexArray(vao);
     glGenBuffers(1, &vbo), glBindBuffer(GL_ARRAY_BUFFER, vbo);
     auto at = [](int i, int n, GLenum t, size_t o) {
@@ -158,7 +163,7 @@ static void flush() {
     else
         glDisable(GL_BLEND);
     glDepthMask((f & PF_Occlude) != 0);
-    glUniform4i(u_use, now.tex[1] != 0, now.tex[2] != 0, now.tex[3] != 0, (f & PF_Masked) != 0);
+    glUniform4i(u_use, now.tex[1] != 0, now.tex[2] != 0, now.tex[3] != 0, ((f & PF_Masked) != 0) | ((f & PF_Melts) != 0) * 2);
     for (int i = 0; i < 4; i++)
         if (now.tex[i]) glActiveTexture(GL_TEXTURE0 + i), glBindTexture(GL_TEXTURE_2D, now.tex[i]);
     glBufferData(GL_ARRAY_BUFFER, batch.size() * sizeof(Vertex), batch.data(), GL_STREAM_DRAW);
@@ -171,7 +176,7 @@ static void use(State s) { // the flags as the original driver tidied them
         s.flags |= PF_Occlude;
     else if (s.flags & PF_Translucent)
         s.flags &= ~PF_Masked;
-    s.flags &= PF_Invisible | PF_Masked | PF_Translucent | PF_Modulated | PF_NoSmooth | PF_Shade | PF_Highlighted | PF_Fog | PF_Occlude;
+    s.flags &= PF_Invisible | PF_Masked | PF_Translucent | PF_Modulated | PF_NoSmooth | PF_Shade | PF_Highlighted | PF_Fog | PF_Occlude | PF_Melts;
     if (!s.tex[0]) s.tex[0] = white;
     if (s == now) return;
     flush();
@@ -413,6 +418,7 @@ REPLACE(ren_Lock, (u32 o, Plane fscale, Plane fog, Plane clear, u32 flags, u32 h
     glClearColor(clear.x, clear.y, clear.z, 1);
     glClear(GL_DEPTH_BUFFER_BIT | (flags & 1 ? GL_COLOR_BUFFER_BIT : 0));
     glUseProgram(program), glBindVertexArray(vao), glBindBuffer(GL_ARRAY_BUFFER, vbo);
+    glUniform1f(u_melt, old_look || view.on || scene_on() ? .001f : 52.f); // scenes have their close-ups
     now = {};
 })
 static void finish() { // the samples become points of the canvas
@@ -446,37 +452,7 @@ void to_picture(float &x, float &y) { // from the window's points to the 480 lin
     float k = SDL_max((float)width / w, (float)height / h);
     x = (x - w / 2.f) * k + width / 2.f, y = (y - h / 2.f) * k + height / 2.f;
 }
-// Behind the start menu a slow machine gets one picture of the castle instead of a film, so that the menu stays quick.
-static Picture still;
-static float slowness; // milliseconds from one picture to the next there
-static void keep_still() {
-    static u64 last, first;
-    if (!behind_title() || filming()) return void(last = first = 0), drop_picture(still);
-    u64 t = now_ns();
-    if (!first) first = t;
-    if (last) slowness = slowness ? slowness * .9f + (t - last) / 1e7f : (t - last) / 1e6f;
-    last = t;
-    if (still.id && (still.w != canvas_w || still.h != canvas_h)) drop_picture(still);
-    if (still.id || t - first < 3500000000 || (!by_hand && slowness < 30)) return; // after it has faded in
-    logf_("a still picture behind the menu: %.0f ms for each\n", slowness);
-    still = make_picture(nullptr, canvas_w, canvas_h, true);
-    glBindFramebuffer(GL_FRAMEBUFFER, canvas), glBindTexture(GL_TEXTURE_2D, still.id);
-    glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, canvas_w, canvas_h);
-}
-static void on_top();
 static void show();
-void engine_draw(Ctx *c) { // the engine wants a new picture of the world
-    if (!still.id || !behind_title()) return engine_draw_game(c);
-    c->r[ESP] += 4 + 16;
-    int w = canvas_w;
-    size_canvas();
-    if (w != canvas_w) return drop_picture(still);
-    ui_begin();
-    glDisable(GL_BLEND);
-    ui_picture(still, 0, 0, width, height, ~0u, 0, 1, 1, 0);
-    ui_end();
-    on_top(), show();
-}
 static void on_top() {
     menu_tick();
     ui_brightness(settings.bright);
@@ -486,7 +462,6 @@ static void on_top() {
 REPLACE(ren_Unlock, (u32 o, u32 last) {
     if (!last) return flush();
     finish();
-    keep_still();
     on_top();
     film_picture(canvas_w, canvas_h);
     show();
@@ -526,7 +501,7 @@ REPLACE(ren_DrawComplexSurface, (u32 o, u32 frame, u32 surface, u32 facet, u32 f
     u32 tex = M32(surface + 0xc), light = M32(surface + 0x10), macro = M32(surface + 0x14), fog = M32(surface + 0x1c);
     if (!tex) return;
     State s;
-    s.flags = flags;
+    s.flags = (flags & ~PF_Melts) | (flags & PF_Masked ? PF_Melts : 0); // ivy, nets and leaves; never a wall
     s.tex[0] = texture(tex, flags), s.tex[1] = texture(light, 0), s.tex[2] = texture(macro, 0), s.tex[3] = texture(fog, 0);
     use(s);
     u32 c = 0xffffff | (alpha & 255) << 24;
@@ -561,7 +536,7 @@ REPLACE(ren_DrawComplexSurface, (u32 o, u32 frame, u32 surface, u32 facet, u32 f
 })
 REPLACE(ren_DrawTriangles, (u32 o, u32 frame, u32 info, u32 pts, s32 n, u32 idx, s32 count, u32 flags, u32 span) {
     State s;
-    s.flags = flags;
+    s.flags = flags | PF_Melts;
     s.tex[0] = texture(info, flags);
     use(s);
     bool fogged = now.flags & PF_Fog;
@@ -608,7 +583,7 @@ REPLACE(ren_DrawTile, (u32 o, u32 frame, u32 info, float x, float y, float xl, f
     State s;
     s.tex[0] = texture(info, flags);
     if ((letter_pages.count(s.tex[0]) || soft_pages.count(s.tex[0])) && !(flags & (PF_Translucent | PF_Modulated))) flags = (flags & ~PF_Masked) | PF_Highlighted;
-    s.flags = flags;
+    s.flags = (flags & ~PF_Melts) | (z > 1.01f ? PF_Melts : 0); // flat things in the world, not on the screen
     use(s);
     float us = over(info, T_USize, T_UScale), vs = over(info, T_VSize, T_VScale);
     if (letter_pages.count(s.tex[0]) && !shift_x && !(flags & PF_Modulated)) // over the world letters need a shadow

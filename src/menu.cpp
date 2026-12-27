@@ -31,7 +31,6 @@ static std::string question;
 static std::function<void()> yes;
 static float seconds() { return now_ns() / 1e9f; }
 bool menu_open() { return page != NONE; }
-bool behind_title() { return titled && page != NONE; }
 
 // --- pictures of ours ---
 static std::string art_dir() {
@@ -629,6 +628,10 @@ void menu_tick() { // before every picture
         if (u32 w = obj(p, "ConfirmQuit")) M32(var(p, "ConfirmQuit")) = 0, run(w, "Close", {{"bByParent", 0}}), open_leave();
     if (u32 cam = obj(h, "Cam"); cam && !old_look) // the eye turns with the hand, not an eighth of a second later
         if (u8 mode = M8(var(cam, "CameraMode")); mode == 3 || mode == 6 || mode == 8) F32(var(cam, "CurrentSet") + 16) = 0;
+    if (static bool track = getenv("COS_TRACK"); track && h && obj(h, "Cam")) { // for tests: where Harry and the camera are, picture by picture
+        u32 a = var(h, "Location"), b = var(obj(h, "Cam"), "Location"), v = var(h, "Velocity");
+        logf_("track %.3f %.3f %.3f  %.3f %.3f %.3f  %.2f\n", F32(a), F32(a + 4), F32(a + 8), F32(b), F32(b + 4), F32(b + 8), hypotf(F32(v), F32(v + 4)));
+    }
     if (h && !settings.shake)
         if (u32 a = var(h, "shaketimer")) F32(a) = 0;
     remember_picture();

@@ -49,6 +49,7 @@ void make_window(int w, int h) {
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, PAD ? 0 : 1);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, PAD ? SDL_GL_CONTEXT_PROFILE_ES : SDL_GL_CONTEXT_PROFILE_CORE);
     if (!PAD) SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG);
+    if (getenv("COS_SLOW")) SDL_GL_SetAttribute(SDL_GL_ACCELERATED_VISUAL, 0); // the same painter as in a simulator, for tests
     if (PAD) SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight"), SDL_SetHint(SDL_HINT_IOS_HIDE_HOME_INDICATOR, "2");
     w = 1280, h = 720;
     if (const char *s = getenv("COS_SHAPE")) sscanf(s, "%dx%d", &w, &h);
