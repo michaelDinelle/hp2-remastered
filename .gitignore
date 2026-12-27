@@ -1,0 +1,7 @@
+# Everything made from your copy of the game stays on your computer.
+/build/
+__pycache__/
+.DS_Store
+*.dll
+*.u
+*.unr

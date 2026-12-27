@@ -1,0 +1,11 @@
+CXX = clang++
+FLAGS = -std=gnu++20 -O2 -fno-strict-aliasing -fwrapv -ffp-contract=off -w -Ilib/include -Isrc -Ibuild/gen
+GEN = $(patsubst build/gen/%.cpp,build/obj/%.o,$(wildcard build/gen/*.cpp))
+SRC = $(patsubst src/%.cpp,build/obj/src_%.o,$(wildcard src/*.cpp))
+build/chamber: $(GEN) $(SRC)
+	$(CXX) $(filter-out $(addprefix build/obj/,$(notdir $(filter-out $(GEN),$(wildcard build/obj/code*.o)))),$^) -o $@ -Flib/mac -framework SDL3 -framework OpenGL -framework AppKit -rpath $(CURDIR)/lib/mac $(LIBS)
+gen: $(GEN)
+build/obj/%.o: build/gen/%.cpp build/gen/protos.h src/cpu.h
+	@mkdir -p build/obj; $(CXX) $(FLAGS) -c $< -o $@
+build/obj/src_%.o: src/%.cpp src/cpu.h src/rt.h build/gen/native.h
+	@mkdir -p build/obj; $(CXX) $(FLAGS) -c $< -o $@
