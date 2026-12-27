@@ -220,7 +220,7 @@ static void keep_world() { // before anything is drawn over it
     glBindTexture(GL_TEXTURE_2D, small_world), glGenerateMipmap(GL_TEXTURE_2D);
     ui_begin();
 }
-void ui_world(float x, float y, float w, float h) { quad(small_world, x, y, w, h, 0, 1, 1, 0, ~0u, ~0u); }
+void ui_world(float x, float y, float w, float h, float u0, float v0, float u1, float v1) { quad(small_world, x, y, w, h, u0, 1 - v0, u1, 1 - v1, ~0u, ~0u); }
 void ui_blur(float k) {
     keep_world();
     if (k <= 0) return;

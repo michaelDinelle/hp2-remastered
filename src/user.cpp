@@ -50,7 +50,7 @@ void make_window(int w, int h) {
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, PAD ? SDL_GL_CONTEXT_PROFILE_ES : SDL_GL_CONTEXT_PROFILE_CORE);
     if (!PAD) SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG);
     if (getenv("COS_SLOW")) SDL_GL_SetAttribute(SDL_GL_ACCELERATED_VISUAL, 0); // the same painter as in a simulator, for tests
-    if (PAD) SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight"), SDL_SetHint(SDL_HINT_IOS_HIDE_HOME_INDICATOR, "2");
+    if (PAD) SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight"), SDL_SetHint(SDL_HINT_IOS_HIDE_HOME_INDICATOR, "1"); // the bar below hides, and one swipe still leaves; "2" would ask for two
     w = 1280, h = 720;
     if (const char *s = getenv("COS_SHAPE")) sscanf(s, "%dx%d", &w, &h);
     else if (SDL_Rect r; !hidden && SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &r)) { // a wide window, most of the screen

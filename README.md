@@ -1,5 +1,3 @@
-<p align="center">
-</p>
 <h1 align="center">Harry Potter and the Chamber of Secrets, remastered</h1>
 <p align="center">
   The PC game of 2002, running natively on <b>Mac, iPad and iPhone</b>.<br>

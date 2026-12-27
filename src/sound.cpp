@@ -18,7 +18,7 @@ struct Source {
     u32 at = 0;       // which of the queue plays
     double pos = 0;   // sample inside it
     int state = AL_INITIAL;
-    bool loop = false, relative = false;
+    bool loop = false, relative = false, again = false, tune = false; // tune: fed again and again, as music is
     float pitch = 1, gain = 1, place[3] = {}, reference = 1, rolloff = 1, farthest = 1e9f, left = 0, right = 0;
 };
 static std::map<u32, Buffer> buffers;
@@ -47,6 +47,9 @@ static void loudness(const Source &s, float &l, float &r) {
     pan *= .8f; // nobody hears with one ear only
     l = g * sqrtf((1 - pan) / 2) * 1.414f, r = g * sqrtf((1 + pan) / 2) * 1.414f;
 }
+float heard[2][HEARD]; // how loud it was: music, and all the rest; the last moments, 25 to a second
+int heard_at;
+static float loudest[2];
 static void mix(float *to, int frames) {
     std::lock_guard g(mx);
     for (auto &[id, s] : sources) {
@@ -79,6 +82,8 @@ static void mix(float *to, int frames) {
             if (b.channels == 1) v[1] = v[0];
             s.left += dl, s.right += dr;
             to[2 * i] += v[0] * s.left, to[2 * i + 1] += v[1] * s.right;
+            float &most = loudest[!s.tune];
+            most = SDL_max(most, SDL_max(fabsf(v[0] * s.left), fabsf(v[1] * s.right)));
             s.pos += (double)b.rate * s.pitch / 48000;
             i++;
         }
@@ -88,6 +93,11 @@ static void mix(float *to, int frames) {
 void sound_mix(float *b, int frames) {
     memset(b, 0, frames * 8);
     mix(b, frames);
+    static int n;
+    if ((n += frames) >= 48000 / 25) {
+        for (int k : {0, 1}) heard[k][heard_at] = loudest[k], loudest[k] = 0;
+        heard_at = (heard_at + 1) % HEARD, n = 0;
+    }
     for (int i = 0; i < frames * 2; i++) {
         float &v = b[i];
         v = v > .8f ? .8f + .2f * tanhf((v - .8f) * 5) : v < -.8f ? -.8f + .2f * tanhf((v + .8f) * 5) : v;
@@ -192,7 +202,7 @@ void init_sound() {
         if (what == AL_LOOPING) s.loop = v;
         if (what == AL_RELATIVE) s.relative = v;
         if (what == AL_BUFFER) {
-            s.queue.clear(), s.at = 0, s.pos = 0;
+            s.queue.clear(), s.at = 0, s.pos = 0, s.again = s.tune = false;
             if (v) s.queue.push_back(v);
         }
     });
@@ -223,6 +233,7 @@ void init_sound() {
     CDECL("alSourceQueueBuffers", (u32 id, u32 n, u32 p) {
         L;
         for (u32 i = 0; i < n; i++) sources[id].queue.push_back(M32(p + 4 * i));
+        sources[id].tune = sources[id].again, sources[id].again = true;
     });
     CDECL("alSourceUnqueueBuffers", (u32 id, u32 n, u32 p) {
         L;

@@ -23,7 +23,7 @@ struct Row {
     float slider = -1;                   // 0..1, or none
     std::function<void(float)> drag;
     const char *section = nullptr;       // a heading above it
-    std::vector<std::string> all;        // everything it can be
+    std::function<void()> show;          // what it does, in the card's window
 };
 static Page page, behind[4];
 static int hot_behind[4], depth, hot, tab, grab = -1;
@@ -209,6 +209,20 @@ void saved(const std::string &file) {
     SDL_SaveBMP(b, (d + "/picture.bmp").c_str()), SDL_DestroySurface(s), SDL_DestroySurface(b);
 }
 
+// --- the game's own sounds for menus ---
+static void play(const char *name, float volume) {
+    static std::map<std::string, u32> known;
+    auto [i, fresh] = known.try_emplace(name);
+    if (fresh) i->second = run(player(), "DynamicLoadObject", {{"ObjectName", 0, ("HPSounds." + std::string(name)).c_str()}, {"ObjectClass", find_object("Class", "Sound")}});
+    if (!i->second || !settings.sound) return;
+    static u32 library, how = export_addr("ALAudio", "?PlaySound@UALAudioSubsystem@@UAEHPAVAActor@@HPAVUSound@@VFVector@@MMMHMM@Z");
+    if (!library) each_object([](u32 o) { if (is_a(o, "ALAudioSubsystem")) library = o; });
+    auto bits = [](float f) { u32 b; return memcpy(&b, &f, 4), b; };
+    u32 h = player(), at = var(h, "Location");
+    // as the game's menu book does it: heard anywhere, also while the world stands still; each replaces the one before
+    if (library && h) guest_call(how, {h, 0x7f0006, i->second, M32(at), M32(at + 4), M32(at + 8), bits(volume), bits(100000), bits(1), 0x114, 0, 0}, library);
+}
+
 // --- moving between pages ---
 static void show(Page p) { page = p, hot = 0, grab = -1, above = dragging = false, scroll = wish = 0, opened = seconds(); }
 static void go(Page p) { hot_behind[depth & 3] = hot, behind[depth++ & 3] = page, show(p); }
@@ -342,11 +356,12 @@ static Row slide(const char *label, float &v, float lo, float hi, float step, co
 static Row choice(const char *label, bool &v, const char *help, const char *on = "On", const char *off = "Off") {
     Row r;
     r.label = label, r.help = help, r.value = v ? on : off;
-    r.all = {on, off};
     r.act = [&v] { v = !v, apply(); };
     r.turn = [&v](int) { v = !v, apply(); };
     return r;
 }
+// What a setting does, played in the card's window: drawn below, with the rest.
+static void show_world(), show_shake(), show_window(), show_torn(), show_music(), show_sounds(), show_words(), show_speed(), show_tilt(), show_level(), show_keys(), show_spell(), show_potion();
 static void build() {
     rows.clear();
     auto add = [](const char *l, std::function<void()> f, const char *help = "") { rows.push_back({l, "", help, f}); };
@@ -361,7 +376,7 @@ static void build() {
         add("Options", [] { go(OPTIONS); }, "Picture, sound, controls and more");
         if (!PAD) add("Quit", [] { extern void leave(); leave(); }, "");
     } else if (page == LEVEL) {
-        static const char *about[] = {"For a relaxed walk through the story", "As the game was meant to be", "Creatures hit harder and forgive less"};
+        static const char *about[] = {"Spells come slowly, and enemies tire soon", "As the game was meant to be", "Spells come three times as fast, and enemies endure"};
         for (int i = 0; i < 3; i++) add(levels[i], [i] { settings.difficulty = i, new_game(); }, about[i]);
         add("Back", [] { back(); }, "");
     } else if (page == LOAD) {
@@ -382,47 +397,46 @@ static void build() {
     } else if (page == OPTIONS) {
         Settings &s = settings;
         const char *section = nullptr;
-        auto put = [&](Row r) { r.section = section, section = nullptr, rows.push_back(r); };
+        auto put = [&](Row r, void (*show)() = nullptr) { r.section = section, section = nullptr, r.show = show, rows.push_back(r); };
         if (tab == 0) {
             section = "View";
             put(slide("Field of view", s.lens, .8f, 1.35f, .05f, "How much of the world you see to Harry's left and right. A wide view shows more, a narrow one brings everything closer.", [] {
                 float k = (float)width / 480 / (4 / 3.f);
                 return std::to_string((int)(2 * atanf(k * settings.lens) * 180 / (float)M_PI + .5f)) + "\u00b0";
-            }));
-            put(slide("Brightness", s.bright, 0, 1, .05f, "Set it so that you can only just make out what is in the dark corners."));
-            put(choice("Camera shake", s.shake, "The picture trembles when something heavy lands nearby."));
+            }), show_world);
+            put(slide("Brightness", s.bright, 0, 1, .05f, "Set it so that you can only just make out what is in the dark corners."), show_world);
+            put(choice("Camera shake", s.shake, "The picture trembles when something heavy lands nearby."), show_shake);
             section = "Screen";
-            if (!PAD) put(choice("Window", s.full, "The whole screen, or a window beside your other ones. \u2318F changes it at any time.", "Full screen", "Window"));
-            put(choice("Smooth pictures", s.sync, "Every picture waits for the screen, so that none is torn in two."));
-            put(choice("Look", s.old_look, "Original shows the game as it was in 2002: 640 by 480 points, black borders and all.", "Original 2002", "Remastered"));
+            if (!PAD) put(choice("Window", s.full, "The whole screen, or a window beside your other ones. \u2318F changes it at any time.", "Full screen", "Window"), show_window);
+            put(choice("Smooth pictures", s.sync, "Every picture waits for the screen, so that none is torn in two."), show_torn);
+            put(choice("Look", s.old_look, "Original shows the game as it was in 2002: 640 by 480 points, black borders and all.", "Original 2002", "Remastered"), show_world);
         } else if (tab == 1) {
             section = "Volume";
-            put(slide("Music", s.music, 0, 1, .05f, "How loud the orchestra plays."));
-            put(slide("Sounds and voices", s.sound, 0, 1, .05f, "Spells, footsteps, and everyone at Hogwarts who has something to say."));
+            put(slide("Music", s.music, 0, 1, .05f, "How loud the orchestra plays."), show_music);
+            put(slide("Sounds and voices", s.sound, 0, 1, .05f, "Spells, footsteps, and everyone at Hogwarts who has something to say."), show_sounds);
             section = "Words";
-            put(choice("Subtitles", s.subtitles, "What people say, in writing at the foot of the picture."));
+            put(choice("Subtitles", s.subtitles, "What people say, in writing at the foot of the picture."), show_words);
         } else if (tab == 2) {
             section = "Looking around";
-            put(slide(touch ? "Speed of the view" : "Mouse speed", s.speed, 0, 1, .05f, touch ? "How far the view turns when your finger moves." : "How far the view turns when your hand moves."));
-            put(choice("Up and down", s.invert, "Which way the view tips when you push away from you.", "Inverted", "Normal"));
-            put(choice("Camera", s.center, "Follows Harry: it levels itself while he walks, and comes round when you steer with one thumb. Stays put: only you move it.", "Follows Harry", "Stays put"));
+            put(slide(touch ? "Speed of the view" : "Mouse speed", s.speed, 0, 1, .05f, touch ? "How far the view turns when your finger moves." : "How far the view turns when your hand moves."), show_speed);
+            put(choice("Up and down", s.invert, "Which way the view tips when you push away from you.", "Inverted", "Normal"), show_tilt);
+            put(choice("Camera", s.center, "Follows Harry: it levels itself while he walks, and comes round when you steer with one thumb. Stays put: only you move it.", "Follows Harry", "Stays put"), show_level);
             if (!touch) section = "Keys";
             for (int i = 0; !touch && i < (int)SDL_arraysize(actions); i++) {
                 Row r;
                 r.label = actions[i].label, r.value = grab == i ? "press a key..." : keys_for(actions[i]);
                 r.help = grab == i ? "Press the key or mouse button you want for this. Esc leaves it as it was." : "Press Enter, and then the key or mouse button you want for this.";
                 r.act = [i] { grab = i; };
-                put(r);
+                put(r, show_keys);
             }
         } else {
             section = "Harry's year";
             Row r;
-            r.label = "Difficulty", r.value = levels[SDL_clamp(s.difficulty, 0, 2)], r.help = "How hard creatures hit. You can change it whenever you like.";
-            r.all = {levels[0], levels[1], levels[2]};
+            r.label = "Difficulty", r.value = levels[SDL_clamp(s.difficulty, 0, 2)], r.help = "Medium: spells fly at Harry twice as fast as on Easy. Hard: three times. Those who chase him run faster, and his great enemies endure more.";
             r.turn = [](int d) { settings.difficulty = (settings.difficulty + d + 3) % 3, apply(); };
             r.act = [] { settings.difficulty = (settings.difficulty + 1) % 3, apply(); };
-            put(r);
-            put(choice("Automatic potions", s.quaff, "Harry takes a Wiggenweld Potion by himself, if he has one, before it is too late."));
+            put(r, show_spell);
+            put(choice("Automatic potions", s.quaff, "Harry takes a Wiggenweld Potion by himself, if he has one, before it is too late."), show_potion);
         }
     }
     hot = SDL_clamp(hot, 0, (int)rows.size() - 1);
@@ -507,7 +521,14 @@ static void ask_delete() {
     });
 }
 
+static void press(MenuKey k);
 void menu_press(MenuKey k) {
+    int was = hot, at = cell, part = above, on = page, old = tab;
+    press(k);
+    if (k == M_OK || on != page || old != tab) play("menu_sfx.GUI_Esc_Click3", .55f);
+    else if (was != hot || part != above || at != cell || k == M_LEFT || k == M_RIGHT) play("menu_sfx.GUI_Esc_Rollover4", .4f);
+}
+static void press(MenuKey k) {
     build();
     int n = (int)rows.size();
     if (page == ASK && (k == M_LEFT || k == M_RIGHT)) k = k == M_LEFT ? M_UP : M_DOWN;
@@ -535,7 +556,10 @@ void menu_pointer(float x, float y) {
     build();
     if (dragging) return void(rows[hot].drag && (rows[hot].drag((x - bar(hot).x) / bar(hot).w), 0));
     for (int i = 0; i < (int)rows.size(); i++)
-        if (row_box(i).in(x, y) && seen(i)) hot = i, above = false;
+        if (row_box(i).in(x, y) && seen(i)) {
+            if (hot != i && !touch) play("menu_sfx.GUI_Esc_Rollover4", .4f);
+            hot = i, above = false;
+        }
 }
 bool menu_slides() { // the pointer is on a slider
     if (!paged()) return false;
@@ -543,21 +567,26 @@ bool menu_slides() { // the pointer is on a slider
     Box b = bar(hot);
     return !above && rows[hot].drag && row_box(hot).in(mouse_x, mouse_y) && mouse_x > b.x - 14;
 }
+static bool click();
 void menu_click(bool down) {
     if (!down) return void(dragging = false);
+    if (click()) play("menu_sfx.GUI_Esc_Click3", .55f);
+}
+static bool click() { // something was there
     build();
     if (paged()) {
         for (int i = 0; i < cells(); i++)
-            if (cell_box(i).in(mouse_x, mouse_y)) return i ? open_page(i), void(above = false) : back();
-        if (can_delete() && delete_box().in(mouse_x, mouse_y)) return ask_delete();
+            if (cell_box(i).in(mouse_x, mouse_y)) return i ? (open_page(i), above = false, true) : (back(), true);
+        if (can_delete() && delete_box().in(mouse_x, mouse_y)) return ask_delete(), true;
     }
     for (int i = 0; i < (int)rows.size(); i++) {
         if (!row_box(i).in(mouse_x, mouse_y) || !seen(i)) continue;
         hot = i, above = false;
         if (rows[i].drag && mouse_x > bar(i).x - 14) dragging = true, rows[i].drag((mouse_x - bar(i).x) / bar(i).w);
         else if (rows[i].act) rows[i].act();
-        return;
+        return true;
     }
+    return false;
 }
 void menu_scroll(float by) { // a finger moves the list itself
     if (paged()) build(), scroll = wish = SDL_clamp(wish + by, 0.f, most());
@@ -702,41 +731,141 @@ static void draw_list(float in) {
         ui_rect(l.x + l.w - 16, l.y + 17, 2, h, 0x8a94c840), ui_rect(l.x + l.w - 16, l.y + 17 + (h - k) * scroll / m, 2, k, 0xf0c060d0);
     }
 }
-static void draw_card(float in) { // what the setting does, and the world as it looks with it, at this moment
+static Box win; // the card's window
+static float saw(float every) { return fmodf(seconds() - opened, every); }
+static float smooth(float a, float b, float t) { return t = SDL_clamp((t - a) / (b - a), 0.f, 1.f), t * t * (3 - 2 * t); }
+static void part(float cx, float cy, float zoom = .7f) { // a part of the world's picture, its middle at cx, cy
+    float h = zoom / 2;
+    cx = SDL_clamp(cx, h, 1 - h), cy = SDL_clamp(cy, h, 1 - h);
+    ui_world(win.x, win.y, win.w, win.h, cx - h, cy - h, cx + h, cy + h);
+}
+static void hand(float x, float y) { ui_picture(picture("UWindow.Icons.MouseCursor"), x, y, 40, 40); }
+static void show_world() { ui_world(win.x, win.y, win.w, win.h); } // it changes by itself
+static void show_shake() {
+    float t = saw(2.4f), k = settings.shake ? expf(-t * 4.5f) * .035f : 0;
+    part(.5f + k * sinf(t * 61), .5f + k * cosf(t * 47), .9f);
+}
+static void show_window() { // a screen, and how much of it is the game's
+    static float k = settings.full;
+    k += (settings.full - k) * SDL_min(1.f, step_seconds * 9);
+    ui_rect(win.x, win.y, win.w, win.h, 0x41538eff, 0x1d2342ff);
+    ui_rect(win.x, win.y, win.w, 7, 0xd8dcee50), ui_rect(win.x + win.w * .28f, win.y + win.h - 13, win.w * .44f, 10, 0xd8dcee50);
+    float m = (1 - k) * .14f, x = win.x + win.w * m, y = win.y + win.h * (m + .03f * (1 - k)), w = win.w * (1 - 2 * m), h = win.h * (1 - 2 * m), bar = 8 * (1 - k);
+    ui_rect(x + 3, y - bar + 4, w, h + bar, 0x00000070), ui_rect(x, y - bar, w, bar + 1, 0x33363fff);
+    for (int i = 0; i < 3 && k < .5f; i++) ui_picture(our_picture("dot.png"), x + 4 + i * 7, y - bar + 2, 4.5f, 4.5f, (const Color[]){0xff5f57ff, 0xfebc2eff, 0x28c840ff}[i]);
+    ui_world(x, y, w, h);
+}
+static void show_torn() {
+    auto at = [](float t) { return .5f + .15f * sinf(t * 3.4f); };
+    float t = seconds() - opened, tear = settings.sync ? 0 : .5f + .42f * sinf(t * 2.3f), c = at(t), d = at(t - .2f), z = .35f;
+    ui_world(win.x, win.y, win.w, win.h, c - z, .15f, c + z, .85f);
+    if (tear > 0) ui_world(win.x, win.y, win.w, win.h * tear, d - z, .15f, d + z, .15f + .7f * tear); // above it is still the picture before
+}
+static void show_heard(int which) { // what is playing, as loud as it is
+    ui_rect(win.x, win.y, win.w, win.h, 0x10143aff, 0x05071eff);
+    float step = win.w / HEARD, mid = win.y + win.h / 2;
+    for (int i = 0; i < HEARD; i++) {
+        float v = SDL_min(1.f, powf(heard[which][(heard_at + i) % HEARD], .7f) * 1.5f), h = 2 + v * win.h * .8f;
+        ui_rect(win.x + i * step + step * .22f, mid - h / 2, step * .56f, h / 2, 0xffe9a8ff, 0xe8a030ff);
+        ui_rect(win.x + i * step + step * .22f, mid, step * .56f, h / 2, 0xe8a030ff, 0x8a5414ff);
+    }
+}
+static void show_music() { show_heard(0); }
+static void show_sounds() {
+    static float last;
+    if (seconds() - last > 2.6f) last = seconds(), play("Critters_sfx.owl_hoot01", 1);
+    show_heard(1);
+}
+static void show_words() {
+    show_world();
+    if (!settings.subtitles) return;
+    ui_rect(win.x, win.y + win.h - 40, win.w, 40, 0x00001000, 0x000010d0);
+    ui_text("Mind the branches, Harry!", 12, win.x + win.w / 2, win.y + win.h - 11, CENTER, 0xf4f1ffff, 0xc9ccffff);
+}
+static void show_speed() { // the same way of the hand, and how far it takes the view
+    float s = sinf((seconds() - opened) * 1.7f), far = .02f + .28f * settings.speed;
+    part(.5f + far * s, .5f, .42f);
+    hand(win.x + win.w * (.46f + .12f * s), win.y + win.h * .62f);
+}
+static void show_tilt() { // the hand goes up and down
+    float s = -sinf((seconds() - opened) * 1.6f);
+    part(.5f, .5f + .2f * (settings.invert ? -s : s), .55f);
+    hand(win.x + win.w * .46f, win.y + win.h * (.46f + .17f * s));
+}
+static void show_level() { // the hand tips the view; then Harry walks on
+    float t = saw(5.2f), y = smooth(.3f, 1.1f, t);
+    y -= settings.center ? smooth(2.2f, 3.8f, t) : smooth(4.6f, 5.2f, t);
+    part(.5f, .45f + .22f * y, .55f);
+    if (t < 1.6f) hand(win.x + win.w * .46f, win.y + win.h * (.4f + .24f * smooth(.3f, 1.1f, t)));
+}
+static void show_keys() {
+    ui_rect(win.x, win.y, win.w, win.h, 0x10143aff, 0x05071eff);
+    std::vector<std::string> caps;
+    std::string v = rows[hot].value;
+    if (grab >= 0) v = "?";
+    for (size_t i = 0; i < v.size();) {
+        size_t e = std::min(v.find(", ", i), v.size());
+        caps.push_back(v.substr(i, e - i)), i = e + 2;
+    }
+    float all = -10, x, h = 40;
+    auto wide = [&](const std::string &c) { return SDL_max(h, text_width(c, 17, BOLD) + 24); };
+    for (auto &c : caps) all += wide(c) + 10;
+    float k = SDL_min(1.f, (win.w - 24) / all);
+    x = win.x + (win.w - all * k) / 2;
+    for (auto &c : caps) {
+        float w = wide(c) * k, y = win.y + (win.h - h * k) / 2 + (grab >= 0 ? 2 * sinf(seconds() * 6) : 0);
+        ui_rect(x, y + 4, w, h * k, 0x3a2408ff), ui_rect(x, y, w, h * k, 0xf0c060ff, 0x9a6420ff), ui_rect(x + 2, y + 2, w - 4, h * k - 4, 0x343d78ff, 0x1c2250ff);
+        ui_text(c, 17 * k, x + w / 2, y + h * k / 2 + 6 * k, CENTER, GOLD, DEEP, BOLD);
+        x += w + 10 * k;
+    }
+}
+static void show_spell() { // one after the other, at the speeds they have
+    show_world(), ui_rect(win.x, win.y, win.w, win.h, 0x04061c90);
+    float way = win.w - 60, once = way / (62.f * (settings.difficulty + 1)), t = saw(once + .5f) / once, y = win.y + win.h * .52f, hx = win.x + win.w - 34;
+    ui_picture(picture("HP2_Menu.Icons.HP2HealthOrangeInside"), hx - 6, y - 26, 52, 52, t > 1 ? 0xff5040ff : 0xffffffff);
+    if (t < 1) ui_fire("HP2_Menu.Icons.WandSpark", win.x + 6 + way * t - 28, y - 28, 56, 56);
+    else ui_add(true), ui_picture(our_picture("dot.png"), hx - 30, y - 34, 68, 68, 0xff704000 | (u32)(90 * SDL_max(0.f, 1 - (t - 1) * once * 2.4f))), ui_add(false);
+}
+static void show_potion() { // the last hit, with one potion left
+    show_world(), ui_rect(win.x, win.y, win.w, win.h, 0x04061ca0);
+    float t = saw(4.4f), life = 1 - .4f * smooth(.5f, .7f, t) - .6f * smooth(1.4f, 1.6f, t), y = win.y + win.h / 2 - 48, x = win.x + win.w / 2 - 66;
+    bool saved_ = settings.quaff && t > 1.9f;
+    if (saved_) life = smooth(2.1f, 3, t);
+    ui_picture(picture("HP2_Menu.Icons.HP2HealthEmpty"), x, y, 96, 96);
+    ui_picture(picture("HP2_Menu.Icons.HP2HealthOrangeInside"), x, y + 96 * (1 - life), 96, 96 * life, 0xffffffff, 0, 1 - life, 1, 1);
+    float gone = saved_ ? 1 - smooth(1.9f, 2.4f, t) : 1;
+    ui_picture(picture("HP2_Menu.Icons.HP2WiggenwellPotion"), x + 70 - 14 * (1 - gone), y + 22, 58, 58, 0xffffff00 | (u32)(gone * 255));
+}
+static void draw_card(float in) {
     Box c = card_box();
     ui_frame(c.x, c.y, c.w, c.h, .97f * in);
     bool games = page == LOAD && !slots.empty();
-    float w = c.w - 40, h = games ? w * SH / SW : SDL_min(w * 480 / width, 176.f), x = c.x + 20, y = c.y + 20, mid = c.x + c.w / 2;
-    if (!games) w = SDL_min(w, h * width / 480), x = mid - w / 2;
-    ui_rect(x - 2, y - 2, w + 4, h + 4, 0xf0c060ff, 0x7a4a12ff);
-    if (!games) ui_world(x, y, w, h);
-    else if (slots[hot].shot.id) ui_picture(slots[hot].shot, x, y, w, h);
-    std::string where = games ? slots[hot].place : place_name(text(obj(player(), "Level"), "LevelEnterText")), title, words;
-    if (titled && !games) where = "Hogwarts";
-    ui_rect(x, y + h - 26, w, 26, 0x02031400, 0x020314d8);
-    if (!games) ui_text(where, 12, x + 8, y + h - 7, LEFT, PALE, 0, ITALIC);
+    float w = c.w - 40, h = games ? w * SH / SW : SDL_min(w * 480 / width, 176.f), y = c.y + 20, mid = c.x + c.w / 2;
+    if (!games) w = SDL_min(w, h * width / 480);
+    win = {mid - w / 2, y, w, h};
+    const Row &r = rows[hot];
+    std::string title, words;
     if (above) {
-        static const char *about[] = {"What you see, and how much of it.", "What you hear.", "Your hands and Harry's.", "How the year goes."};
-        title = cell ? tabs[tab] : "Back", words = cell ? about[tab] : titled ? "To the start menu." : "To the game.";
+        static const char *about[] = {"What you see, and how much of it.", "What you hear.", "Your hands, and Harry's.", "How the year goes."};
+        title = cell ? tabs[tab] : "Back", words = cell ? about[tab] : titled ? "To the start menu." : "To the game.", y += 8;
     } else if (games) {
         char b[64];
         strftime(b, 64, "%A, %e %B %Y, %H:%M", localtime(&slots[hot].when));
         title = slots[hot].place, words = b;
-    } else title = rows[hot].label, words = rows[hot].help;
-    y += h + 30;
+    } else title = r.label, words = r.help;
+    if (!above && (games || r.show)) {
+        ui_rect(win.x - 2, win.y - 2, w + 4, h + 4, 0xf0c060ff, 0x7a4a12ff);
+        ui_clip(win.x, win.y, win.w, win.h);
+        if (!games) r.show();
+        else if (slots[hot].shot.id) ui_picture(slots[hot].shot, win.x, win.y, w, h);
+        ui_clip();
+        y += h + 10;
+    }
+    y += 20;
     for (auto &l : wrap(title, 19, c.w - 36, BOLD)) ui_text(l, 19, mid, y, CENTER, GOLD, DEEP, BOLD), y += 22;
     ui_picture(soft_line(), mid - 60, y - 14, 120, 1, 0xe0a040a0);
     y += 6;
     for (auto &l : wrap(words, 14, c.w - 44)) ui_text(l, 14, mid, y, CENTER, PALE), y += 18;
-    if (!above && !games) {
-        y += 10;
-        for (auto &v : rows[hot].all) {
-            bool is = v == rows[hot].value;
-            float t = ui_text(v, 14, mid, y, CENTER, is ? GOLD : 0x8b93b8ff, is ? DEEP : 0, is ? BOLD : BOOK);
-            if (is) arrow(mid - t / 2 - 14, y - 5, 13);
-            y += 19;
-        }
-    }
     if (can_delete() && !above) {
         Box d = delete_box();
         bool over = d.in(mouse_x, mouse_y) && !touch;

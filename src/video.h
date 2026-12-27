@@ -19,6 +19,9 @@ void original_look(bool on);
 extern bool old_look;
 // film.cpp
 bool filming();
+enum { HEARD = 40 };
+extern float heard[2][HEARD]; // sound.cpp: how loud music and the rest were, 25 times a second
+extern int heard_at;
 extern float step_seconds; // how long this step of the game is
 u64 film_clock();
 void take(const char *name); // null ends it

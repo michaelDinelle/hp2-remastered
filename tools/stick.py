@@ -35,6 +35,8 @@ z = np.sqrt(np.clip(1 - (r / .9) ** 2, 0, 1))
 save('stick-knob.png', gold(x / .9 * .8, y / .9 * .8, z * .8 + .2), np.clip((.9 - r) * N / 4 + .5, 0, 1), 256)
 
 
+save('dot.png', np.full((N, N, 3), 255.), np.clip((.94 - r) * N / 4, 0, 1), 64)
+
 # a jump: off the ground, upwards
 big = 1024
 flat = Image.new('L', (big, big))

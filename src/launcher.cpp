@@ -523,13 +523,12 @@ void launch(const std::string &command_line) {
         guest_call(tick, {bits}, engine);
         film_sound();
         guest_call(rate, {}, engine);
-        double most_ = 0; // TEST
-        if (double most = most_ = fpop(cur); most > 0 && !filming())
+        if (double most = fpop(cur); most > 0 && !filming())
             if (s64 left = (s64)(last + 1e9 / most) - (s64)now_ns(); left > 0) {
                 Unlocked u;
                 SDL_DelayPrecise(left);
             }
-        if (static bool pace = getenv("COS_PACE"); pace) logf_("pace %.3f work %.3f most %.0f\n", dt * 1000, (now_ns() - t) / 1e6, most_); // TEST
+        if (static bool pace = getenv("COS_PACE"); pace) logf_("pace %.3f work %.3f\n", dt * 1000, (now_ns() - t) / 1e6);
     }
     set("Core", "?GIsRunning@@3HA", 0);
     guest_call(core("?appPreExit@@YAXXZ"), {});
