@@ -486,6 +486,21 @@ static void draw_slider(const Row &r, int i) {
     ui_rect(b.x, b.y, b.w * r.slider, b.h, 0x8fe07aff, 0x2f8a2cff);
     ui_rect(b.x + b.w * r.slider - 2.5f, b.y - 3, 5, b.h + 6, 0xffe9a8ff, 0xc07a1cff);
 }
+static bool conjuring;
+static void conjured() { // the loading screen: what comes out of Harry's spell
+    float x = width / 2.f - 118, y = 320, size = 138, b = .93f;
+    auto light = [](float x, float y, float r, Color c) { ui_picture(our_picture("glow.png"), x - r, y - r, 2 * r, 2 * r, c); };
+    ui_add(true);
+    light(x, y, 170, 0x1c5cffa0), light(x, y, 96, 0x4a90ff80);
+    for (int i = 0; i < 60; i++) { // sparks on their way down from the blue fire
+        float t = i / 59.f, h = sinf(i * 78.2f), s = 2 + 4 * fabsf(sinf(i * 12.9f));
+        float px = x - 46 * sinf(t * 3.1f + 1) * (1 - t) + h * (40 - 26 * t), py = 160 + (y - 178) * t;
+        light(px, py, s * 3, 0x2f74ffb0), light(px, py, s, 0xd8e8ffff);
+    }
+    ui_add(false);
+    butterfly(x, y, size, b);
+    conjuring = false;
+}
 static void scene_words() { // what is said, in the middle and clear of the edges, readable on any picture
     extern std::string words[2];
     extern bool hurrying;
@@ -509,6 +524,7 @@ static void scene_words() { // what is said, in the middle and clear of the edge
 void menu_draw() {
     if (page == NONE) {
         ui_begin();
+        if (conjuring) conjured();
         scene_words();
         if (touch) touch_draw();
         ui_end();
@@ -582,7 +598,7 @@ void menu_draw() {
     }
     ui_end();
 }
-void loading_picture() {}
+void loading_picture() { conjuring = true; }
 
 // --- the title: the castle at night, seen from the air ---
 static void title_camera() {

@@ -400,7 +400,7 @@ static void pad_sticks() {
 static void mouse_mode() { // the pointer belongs to Harry's eyes while he walks, and to the player in every menu
     static int was = -1;
     if (hidden || !window) return;
-    int want = menu_open() ? 0 : game_menu_open() || shopping() ? 1 : capture ? 2 : 0;
+    int want = menu_open() || shopping() ? 0 : game_menu_open() ? 1 : capture ? 2 : 0;
     if (want == was) return;
     was = want;
     SDL_SetWindowRelativeMouseMode(window, want == 2);

@@ -51,7 +51,7 @@ void ui_begin() {
     glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE);
     glActiveTexture(GL_TEXTURE0), glUniform1i(u_mode, 0);
 }
-void ui_add(bool on) { on ? glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_COLOR) : glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE); }
+void ui_add(bool on) { on ? glBlendFunc(GL_SRC_ALPHA, GL_ONE) : glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE); }
 void ui_end() { glEnable(GL_DEPTH_TEST), glDepthMask(GL_TRUE); }
 static void quad(GLuint tex, float x, float y, float w, float h, float u0, float v0, float u1, float v1, Color a, Color b) {
     auto X = [](float v) { return v * 2 / width - 1; };

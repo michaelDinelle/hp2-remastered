@@ -33,6 +33,8 @@ save('medallion.png', rgb * a[..., None] + night * (1 - a[..., None]), np.maximu
 z = np.sqrt(np.clip(1 - (r / .9) ** 2, 0, 1))
 save('stick-knob.png', gold(x / .9 * .8, y / .9 * .8, z * .8 + .2), np.clip((.9 - r) * N / 4 + .5, 0, 1), 256)
 
+save('glow.png', np.full((N, N, 3), 255.), np.clip(1 - r, 0, 1) ** 2.2, 128)  # a soft light
+
 # The app's icon: a golden bolt in the night sky, inside the same ring, with the butterfly at rest on it.
 from PIL import ImageDraw, ImageFilter
 big = 2048

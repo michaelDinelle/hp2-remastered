@@ -63,7 +63,7 @@ void frame_master(Ctx *c) {
 }
 void init_wide() {
     // The menu book is made for 640 x 480: its buttons get that much canvas, in the middle...
-    hook("RenderUWindow", "HPConsole", [](Call &k) { in_the_middle(k); });
+    hook("RenderUWindow", "HPConsole", [](Call &k) { shopping() ? k.go() : in_the_middle(k); }); // a shop has its buttons in the wide picture
     // ...but its background goes from edge to edge: six pieces, of which the middle ones grow.
     hook("ScaleAndDraw", "FEBook", [](Call &k) {
         grow = true;
@@ -87,9 +87,10 @@ void init_wide() {
     hook("DrawLevelAction", "baseConsole", [](Call &k) {
         extern void loading_picture();
         if (!flag(player(), "bShowLoadingScreen") && !M8(var(obj(player(), "Level"), "LevelAction"))) return k.go();
-        flat(0, 0, width, 480, 0xff000000);
+        flat(0, 0, width, 480, 0xff080808);
         in_the_middle(k);
         loading_picture();
+        if (const char *to = getenv("COS_LOADING")) screenshot(to);
     });
     // Icons grow with the width of the picture; they should with its height.
     auto by_height = [](Call &k) {
