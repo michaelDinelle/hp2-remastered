@@ -48,6 +48,9 @@ for lib, base in MODULES.items():
     im[base - B : base - B + len(image)] = image
     t = pe.sections[0]
     is_code[base - B + t.VirtualAddress : base - B + t.VirtualAddress + t.Misc_VirtualSize] = b'\1' * t.Misc_VirtualSize
+    if lib == 'Fire':  # its inner loops lie among the data, because they rewrite themselves while they run
+        d = pe.sections[2]
+        is_code[base - B + 0x15790 : base - B + d.VirtualAddress + d.SizeOfRawData] = b'\1' * (d.VirtualAddress + d.SizeOfRawData - 0x15790)
     for e in pe.DIRECTORY_ENTRY_EXPORT.symbols:
         exports[lib.upper() + '.DLL', e.ordinal] = base + e.address
         if e.name:

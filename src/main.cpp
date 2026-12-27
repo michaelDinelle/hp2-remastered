@@ -9,6 +9,7 @@
 #include <signal.h>
 #include <stdarg.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 thread_local Ctx *cur;
@@ -272,9 +273,19 @@ u32 load_library(const std::string &path) {
 
 int main(int argc, char **argv) {
     setvbuf(stderr, nullptr, _IOLBF, 0);
-    if (argc < 2) return fprintf(stderr, "usage: chamber GAME_FOLDER [map] [options]\n"), 1;
-    game_dir = argv[1];
-    if (char b[4096]; realpath(argv[1], b)) game_dir = b;
+    std::string where = argc > 1 ? argv[1] : "";
+    if (argc < 2) { // opened as an app: the game lies next to it, the player's own files in the Library
+        std::string home = std::string(getenv("HOME")) + "/Library/Application Support/Chamber of Secrets";
+        mkdir(home.c_str(), 0755);
+        setenv("COS_HOME", home.c_str(), 0);
+        rename((home + "/log.txt").c_str(), (home + "/log-before.txt").c_str());
+        freopen((home + "/log.txt").c_str(), "w", stderr);
+        setvbuf(stderr, nullptr, _IOLBF, 0);
+        setenv("COS_LOG", "1", 0);
+        where = std::string(SDL_GetBasePath()) + "../../../game";
+    }
+    game_dir = where;
+    if (char b[4096]; realpath(where.c_str(), b)) game_dir = b;
     if (chdir((game_dir + "/System").c_str())) fatal("no game in %s", game_dir.c_str());
     trace = getenv("COS_TRACE");
     void *at = mmap((void *)MB, MEMORY, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
@@ -311,6 +322,7 @@ int main(int argc, char **argv) {
     setup_thread(c);
     std::string line = "Game.exe"; // the engine leaves out the first word
     for (int i = 2; i < argc; i++) line += " " + std::string(argv[i]);
+    if (argc < 3) line += " PrivetDr.unr"; // the story begins there; the menu that offered it was the old launcher's
     launch(line);
     quit(0);
 }

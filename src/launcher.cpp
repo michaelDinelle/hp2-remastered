@@ -36,11 +36,9 @@ static u32 make_malloc() {
 }
 
 // --- what it reports ---
-static FILE *log_to;
 static void report(const std::string &s) {
-    if (!log_to) log_to = fopen(host_path("C:\\user\\log.txt").c_str(), "w");
-    if (log_to) fprintf(log_to, "%s\n", s.c_str()), fflush(log_to);
-    if (getenv("COS_LOG")) logf_("| %s\n", s.c_str());
+    static bool show = getenv("COS_LOG");
+    if (show) logf_("| %s\n", s.c_str());
 }
 static u32 make_log() {
     return object({METHOD((u32, u32 text, u32) { report(utf8(text)); })});

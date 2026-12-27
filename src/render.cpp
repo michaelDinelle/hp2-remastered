@@ -96,6 +96,11 @@ void main() {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
 }
 static void size_canvas() {
+    if (!hidden) { // as sharp as the window
+        int w, h;
+        SDL_GetWindowSizeInPixels(window, &w, &h);
+        scale = SDL_clamp((h + height - 1) / height, 2, 6);
+    }
     int w = width * scale, h = height * scale;
     if (canvas && w == canvas_w && h == canvas_h) return;
     canvas_w = w, canvas_h = h;

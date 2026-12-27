@@ -20,3 +20,4 @@ D3DDrv ?Draw2DPoint@UD3DRenderDevice@@UAEXPAUFSceneNode@@VFPlane@@KMMMMM@Z ren_D
 D3DDrv ?Exec@UD3DRenderDevice@@UAEHPBGAAVFOutputDevice@@@Z ren_Exec
 D3DDrv ?DrawComplexSurface@UD3DRenderDevice@@UAEXPAUFSceneNode@@AAUFSurfaceInfo@@AAUFSurfaceFacet@@KE@Z ren_DrawComplexSurface
 D3DDrv ?PushHit@UD3DRenderDevice@@UAEXPBEH@Z ren_PushHit
+Core ?CallFunction@UObject@@UAEXAAUFFrame@@QAXPAVUFunction@@@Z script_call

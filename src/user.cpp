@@ -50,6 +50,13 @@ void make_window(int w, int h) {
     if (!window) fatal("no window: %s", SDL_GetError());
     SDL_StartTextInput(window);
 }
+static void fit_window(int w, int h) { // small pictures of 2002 in a window for today's screens
+    SDL_Rect r = {0, 0, 1280, 960};
+    SDL_GetDisplayUsableBounds(SDL_GetDisplayForWindow(window), &r);
+    float k = SDL_min(r.w * .85f / w, r.h * .85f / h);
+    SDL_SetWindowSize(window, (int)(w * k), (int)(h * k));
+    SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+}
 void window_size(int &w, int &h) {
     Wnd &m = wnds[main_wnd];
     w = m.w, h = m.h;
@@ -80,7 +87,7 @@ static void place(u32 h, int x, int y, int w, int ht, bool move, bool size) {
     if (size) n.w = w, n.h = ht;
     if (changed) {
         if (h == main_wnd && !hidden && !(SDL_GetWindowFlags(window) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MAXIMIZED)))
-            SDL_SetWindowSize(window, w, ht);
+            fit_window(w, ht);
         send(h, WM_SIZE, 0, pack(w, ht));
     }
 }
@@ -228,7 +235,10 @@ static void pump() {
         case SDL_EVENT_WINDOW_CLOSE_REQUESTED: leaving = true; break;
         case SDL_EVENT_KEY_DOWN:
         case SDL_EVENT_KEY_UP:
-            if (e.key.mod & SDL_KMOD_GUI) break;
+            if (e.key.mod & SDL_KMOD_GUI) {
+                if (e.key.down && e.key.scancode == SDL_SCANCODE_F) SDL_SetWindowFullscreen(window, !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN));
+                break;
+            }
             key(vk(e.key.scancode), e.key.down);
             break;
         case SDL_EVENT_TEXT_INPUT:
@@ -327,7 +337,7 @@ void init_user() {
         bool was = wnds[h].visible;
         wnds[h].visible = how != 0;
         if (h == main_wnd && how) {
-            if (!hidden) SDL_ShowWindow(window), SDL_RaiseWindow(window);
+            if (!hidden) fit_window(wnds[h].w, wnds[h].h), SDL_ShowWindow(window), SDL_RaiseWindow(window);
             if (!was) take_focus(h);
         }
         return was;
