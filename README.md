@@ -36,30 +36,31 @@ Or open the folder in a coding agent, tell it where your disc is and say *"make 
 | | 2002 | Now |
 |---|---|---|
 | **Picture** | 640 x 480, 4:3 | Any screen at full sharpness with smooth edges, and more of Hogwarts at the sides instead of a stretched one |
-| **Scenes** | Black borders above and below | Fill the screen. All can be skipped |
+| **Scenes** | Black borders above and below | Fill the screen. All can be skipped, straight to the next place |
 | **Letters and icons** | Drawn for 480 lines | Drawn again, four times as fine |
-| **Camera** | Followed the mouse an eighth of a second later, and looked into walls | Turns with your hand, keeps off the walls. What comes too close melts away |
-| **Menus** | A separate little program | A start menu over the living castle, options that change the world behind them, saved games with a picture and a place |
+| **Camera** | Followed the mouse an eighth of a second later, and looked into walls | Turns with your hand, keeps off the walls. What comes too close fades |
+| **Menus** | A separate little program | A start menu over the living castle, options that show what they change, saved games with a picture and a place |
 | **Controls** | Arrow keys and a pointer | Also WASD, controllers and fingers. Every menu works with arrows and Enter |
 | **Loading** | Long enough to read the tip | Under a second |
+| **Icon** | Hedwig in 64 x 64 points | The same Hedwig, restored from your disc to 1024 x 1024 |
 
 Spells, creatures, jumps and secrets are untouched. If you miss 2002: *Options, Picture, Look, Original 2002*.
 
 <table>
   <tr><td><img src="media/hall.webp" alt="The entrance hall"></td><td><img src="media/duel.webp" alt="A duel with Draco"></td></tr>
   <tr><td><img src="media/quidditch.webp" alt="Quidditch"></td><td><img src="media/basilisk.webp" alt="The basilisk"></td></tr>
-  <tr><td><img src="media/menu.webp" alt="The start menu over the castle at night"></td><td><img src="media/loading.webp" alt="Harry conjures the loading screen"></td></tr>
+  <tr><td><img src="media/menu.webp" alt="The start menu over the castle at night"></td><td><img src="media/options.webp" alt="Options: the field of view, with the hall as it will look"></td></tr>
 </table>
 
 ## Controls
 
 | | Keyboard and mouse | Controller | Fingers |
 |---|---|---|---|
-| **Move** | W A S D or arrows | Left stick | Stick on the left |
+| **Move** | W A S D or arrows | Left stick | Stick on the left; the view follows |
 | **Look** | Mouse | Right stick | Drag anywhere |
 | **Cast** | Left button | X, right trigger | Wand |
-| **Jump** | Right button | A | Red arrow |
-| **Drink a potion, next spell in a duel** | Space | Y | Flask; tap a spell |
+| **Jump** | Right button | A | Arrow |
+| **Drink a potion, next spell in a duel** | Space | Y | Flask, when you have one; tap a spell |
 | **Map, menu** | Tab, Esc | Back, Start | Star, book |
 | **Skip a scene** | Enter | B | *Skip* |
 
@@ -70,7 +71,7 @@ Every key can be changed under *Options, Controls*.
 | | What you need | How it was tested |
 |---|---|---|
 | **Mac** | macOS 11 or newer | All 42 levels and a rough run through every chapter on Apple silicon with macOS 27 |
-| **iPad, iPhone** | iOS 16 or newer | In the simulator, in the shapes of an iPad and an iPhone |
+| **iPad, iPhone** | iOS 16 or newer | Installed and started on an iPad Pro (M4); the rest in the simulator, in the shapes of an iPad and an iPhone |
 | **Controllers** | What SDL knows, which is nearly all | The code is there; no real one has been held in hand yet |
 
 <p align="center"><img src="media/ipad.webp" width="620" alt="Quidditch on an iPad: a stick on the left, the snitch on the right"></p>
