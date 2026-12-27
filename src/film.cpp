@@ -14,7 +14,8 @@ static u64 pictures;
 static std::atomic<u64> asked, began;
 u64 film_clock() { // the real time until the first picture; then whoever waits without a picture gets on slowly as well
     if (!pictures) return SDL_GetTicksNS() + 1000000000;
-    return began + pictures * 50000000 / 3 + SDL_min(asked++ * 200, 16000000);
+    static u64 rate = getenv("COS_RATE") ? atoi(getenv("COS_RATE")) : 60; // for tests: does anything run faster with more pictures?
+    return began + pictures * 1000000000 / rate + SDL_min(asked++ * 200, 16000000);
 }
 #if TARGET_OS_IPHONE
 void take(const char *) {}
