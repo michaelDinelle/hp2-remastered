@@ -514,7 +514,6 @@ static void draw_pointer() { // what UWindowRootWindow.DrawMouse does: a hand wi
 }
 static void scene_words() { // what is said, in the middle and clear of the edges, readable on any picture
     extern std::string words[2];
-    extern bool hurrying;
     for (int i = 0; i < 2; i++) {
         for (size_t a; (a = words[i].find('<')) != std::string::npos;) { // notes for the actors, like <laugh>
             size_t b = words[i].find('>', a);
@@ -533,9 +532,13 @@ static void scene_words() { // what is said, in the middle and clear of the edge
         }
     }
     words[0].clear(), words[1].clear();
+}
+static void draw_skip() { // the last picture goes dark, the next one opens; the game's hourglass only if it takes a while
+    float t = since_skip(), dark = t >= 0 ? t * 5 : 1 + t * 3;
+    if (dark <= 0) return;
+    ui_rect(0, 0, width, 480, (u32)(SDL_min(dark, 1.f) * 255), (u32)(SDL_min(dark, 1.f) * 255));
     static const char *glass[] = {"HP2_Menu.Icons.FF1", "HP2_Menu.Icons.FF2", "HP2_Menu.Icons.FF3"};
-    if (hurrying) ui_picture(picture(glass[(int)(seconds() * 5) % 3]), width / 2.f - 64, 240 - 64, 128, 128); // the scene flies by
-    hurrying = false;
+    if (t > .8f) ui_picture(picture(glass[(int)(seconds() * 5) % 3]), width / 2.f - 48, 240 - 48, 96, 96);
 }
 void menu_draw() {
     bool shown = loading;
@@ -543,6 +546,7 @@ void menu_draw() {
     if (curtain && !shown && seconds() - curtain < 4) return ui_begin(), ui_rect(0, 0, width, 480, 0x000000ff), ui_end();
     if (page == NONE) {
         ui_begin();
+        draw_skip();
         scene_words();
         if (touch) touch_draw();
         if (game_menu_open() || shopping()) draw_pointer(); // the game leaves it to Windows

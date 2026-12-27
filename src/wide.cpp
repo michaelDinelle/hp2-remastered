@@ -13,7 +13,15 @@ static bool no_tiles;
 static float border;                           // 0 no film borders, 1 all the way in
 int shift_x; // how far flat pictures move to the right just now
 std::string words[2]; // what is said in a scene, for this picture
-bool hurrying;        // the scene is being skipped
+bool skipping() { return console() && flag(console(), "bFastForwarding"); }
+float since_skip() {
+    static u64 began, ended = 0;
+    static bool was;
+    bool is = skipping();
+    u64 now = now_ns();
+    if (is != was) (is ? began : ended) = now, was = is;
+    return is ? (now - began) / 1e9f : ended ? (now - ended) / -1e9f - .0001f : -1e6f;
+}
 bool hide_flat; // nothing flat at all: the title has its own
 bool tiles_off() { return no_tiles || hide_flat; }
 static bool border_drawn;
@@ -173,7 +181,8 @@ void init_wide() {
     });
     hook("DrawText", "CutSceneManager", [](Call &k) {
         if (old_look) return k.go();
-        words[0] = text(k.self, "strText"), words[1] = text(k.self, "strCutCommentText"), hurrying = flag(k.self, "bShowFF"); // menu.cpp writes them
+        words[0] = text(k.self, "strText"), words[1] = text(k.self, "strCutCommentText"); // menu.cpp writes them
+        if (skipping()) words[0].clear(), words[1].clear();
         no_tiles = true;
         k.go();
         no_tiles = false;
@@ -183,6 +192,10 @@ void init_wide() {
         extern void loading_picture();
         u8 action = M8(var(obj(player(), "Level"), "LevelAction")); // 1: loading
         if (old_look || !(action == 1 || (action && flag(player(), "bShowLoadingScreen")))) return k.go();
+        if (skipping() || since_skip() > -2) { // a scene was skipped and led here: one dark moment, not two different pictures
+            in_the_middle(k), flat(0, 0, width, 480, 0xff000000);
+            return loading_picture();
+        }
         flat(0, 0, width, 480, 0xff080808);
         in_the_middle(k);
         loading_picture();

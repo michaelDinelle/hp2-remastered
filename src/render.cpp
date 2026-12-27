@@ -568,7 +568,9 @@ REPLACE(ren_Flush, (u32, u32) {
     now = {};
 })
 REPLACE(ren_Exec, (u32 o, u32 cmd, u32 ar) -> u32 { return 0; })
+static bool blind; // nothing is painted while a scene is skipped: the last picture stays
 REPLACE(ren_Lock, (u32 o, Plane fscale, Plane fog, Plane clear, u32 flags, u32 hit, u32 hit_size) {
+    blind = skipping();
     flash_scale = fscale, flash_fog = fog;
     wide_frame();
     size_canvas();
@@ -577,14 +579,14 @@ REPLACE(ren_Lock, (u32 o, Plane fscale, Plane fog, Plane clear, u32 flags, u32 h
     glDisable(GL_SCISSOR_TEST);
     glEnable(GL_DEPTH_TEST), glDepthFunc(GL_LEQUAL), glDepthMask(GL_TRUE);
     glClearColor(clear.x, clear.y, clear.z, 1);
-    glClear(GL_DEPTH_BUFFER_BIT | (flags & 1 ? GL_COLOR_BUFFER_BIT : 0));
+    glClear(GL_DEPTH_BUFFER_BIT | (flags & 1 && !blind ? GL_COLOR_BUFFER_BIT : 0));
     glBindVertexArray(vao), glBindBuffer(GL_ARRAY_BUFFER, vbo);
     bound = -1, melt = old_look || view.on || scene_on() ? 0 : 52; // scenes have their close-ups
     now = {};
 })
 static void finish() { // the samples become points of the canvas
     draw_near(), glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
-    if (straight) return glBindFramebuffer(GL_FRAMEBUFFER, canvas);
+    if (straight || blind) return glBindFramebuffer(GL_FRAMEBUFFER, canvas);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, world), glBindFramebuffer(GL_DRAW_FRAMEBUFFER, canvas);
     glBlitFramebuffer(0, 0, canvas_w, canvas_h, 0, 0, canvas_w, canvas_h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
     glBindFramebuffer(GL_FRAMEBUFFER, canvas);
@@ -638,6 +640,9 @@ void keep_beat(bool now) { // a screen of 240 beats a second gets 120 pictures: 
     SDL_GL_SetSwapInterval(settings.sync ? every : 0);
 }
 static void show() {
+    static u64 last;
+    if (blind && !filming() && now_ns() - last < 16000000) return; // on with the scene
+    last = now_ns();
     keep_beat();
     static bool count = getenv("COS_FPS");
     static u64 from = now_ns();
@@ -675,7 +680,7 @@ REPLACE(ren_ClearZ, (u32, u32 frame) {
 })
 REPLACE(ren_DrawComplexSurface, (u32 o, u32 frame, u32 surface, u32 facet, u32 flags, u32 alpha) {
     u32 tex = M32(surface + 0xc), light = M32(surface + 0x10), macro = M32(surface + 0x14), fog = M32(surface + 0x1c);
-    if (!tex) return;
+    if (!tex || blind) return;
     State s;
     s.flags = flags & ~PF_Melts;
     bool fades = melt && flags & PF_Masked && !(flags & (PF_Translucent | PF_Highlighted | PF_Modulated)); // ivy, nets and leaves; never a wall
@@ -718,6 +723,7 @@ REPLACE(ren_DrawComplexSurface, (u32 o, u32 frame, u32 surface, u32 facet, u32 f
     }
 })
 REPLACE(ren_DrawTriangles, (u32 o, u32 frame, u32 info, u32 pts, s32 n, u32 idx, s32 count, u32 flags, u32 span) {
+    if (blind) return;
     State s;
     float us = over(info, T_USize, T_UScale), vs = over(info, T_VSize, T_VScale), rp = F32(frame + F_RProjZ);
     bool near = false;
@@ -754,7 +760,7 @@ static void quad(u32 frame, float x, float y, float w, float h, float z, u32 c, 
 }
 REPLACE(ren_DrawTile, (u32 o, u32 frame, u32 info, float x, float y, float xl, float yl, float u, float v, float ul, float vl, u32 span,
                        float z, Plane color, Plane fog, u32 flags) {
-    if (tiles_off()) return;
+    if (tiles_off() || blind) return;
     if (z <= 1.01f && !near_things.empty()) draw_near(); // now comes what is flat on the screen
     if (in_corner) x += x + xl / 2 < width * .4f ? inset_left : x + xl / 2 > width * .6f ? -inset_right : 0;
     float real_x = x + shift_x, real_xl = xl;
@@ -802,6 +808,7 @@ REPLACE(ren_Draw2DPoint, (u32 o, u32 frame, Plane color, u32 flags, float x1, fl
     quad(frame, x1, y1, x2 - x1, y2 - y1, z < 1 ? 1 : z, rgba(color.x, color.y, color.z, 1));
 })
 REPLACE(ren_EndFlash, (u32) { // the whole picture darker or in a color, for fades and hits
+    if (blind) return;
     float k = SDL_min(1.f, flash_scale.x * 2);
     if (k >= 1 && !flash_fog.x && !flash_fog.y && !flash_fog.z) return;
     draw_near(), glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);

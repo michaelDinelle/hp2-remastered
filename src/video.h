@@ -27,6 +27,8 @@ void film_sound();
 void to_picture(float &x, float &y);
 extern bool in_corner;
 extern float inset_left, inset_right;
+bool skipping();       // the scene is run to its end as fast as it goes
+float since_skip();    // seconds since that began; negative: since it ended, or long ago
 bool film_borders();    // the game has its borders for scenes in the picture
 bool game_menu_open(); // the game's own book of menus
 bool pointer(float &x, float &y); // where the mouse points in the picture; false: nobody uses one

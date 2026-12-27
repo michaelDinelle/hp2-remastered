@@ -155,7 +155,7 @@ static void place() { // clear of notches, round corners and the home bar
 void touch_draw() {
     if (!touch) return;
     if (scene_on()) {
-        if (SDL_GetTicks() < skip_until && !in_menu()) {
+        if (SDL_GetTicks() < skip_until && !in_menu() && !skipping()) {
             ui_frame(skip.x, skip.y, skip.w, skip.h, .92f);
             ui_text("Skip \u203a", 15, skip.x + skip.w / 2, skip.y + 20, CENTER, 0xffe9a8ff, 0xe0962aff, BOLD);
         }
