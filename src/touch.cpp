@@ -32,6 +32,7 @@ struct Finger {
 static std::vector<Finger> fingers;
 static std::deque<std::pair<u64, bool>> clicks;
 static u64 skip_until;
+static int potions; // how many Harry has
 static struct {
     float x, y, w, h;
 } skip;
@@ -147,12 +148,12 @@ static void place() { // clear of notches, round corners and the home bar
     put(B_POTION, R - 46 * u, B - 172 * u, 33);
     put(B_MENU, R - 34 * u, T + 34 * u, 29);
     put(B_MAP, R - 106 * u, T + 34 * u, 29);
-    static int potions;
     if (static int n; touch && player() && n++ % 15 == 0) potions = (int)run(obj(player(), "managerStatus"), "GetPotionCount");
     static float shown; // the potion's button is there when a potion is
     shown = SDL_clamp(shown + (potions > 0 ? 5 : -5) * step_seconds, 0.f, 1.f);
     b[B_POTION].r *= shown;
     for (int i : {B_JUMP, B_POTION, B_MAP}) b[i].r *= !broom && !(duel && i != B_MAP);
+    thumb_room = touch && !broom && !duel ? 480 - (B - 214 * u) : 0;
     stick_r = 72 * u, stick_x = L + 112 * u, stick_y = B - 98 * u;
     skip = {R - 100, T + 4, 96, 30}; // above: words are below
 }
@@ -178,5 +179,6 @@ void touch_draw() {
         ui_picture(our_picture("medallion.png"), k.x - s, k.y - s, 2 * s, 2 * s, c);
         float q = !k.picture ? s * 1.12f : k.v < 1 ? s * 1.15f / k.v : s * 1.9f;
         ui_picture(p, k.x - q / 2 * k.u, k.y - q / 2 * k.v, q * k.u, q * k.v, c, 0, 0, k.u, k.v);
+        if (&k == &b[B_POTION] && potions > 0) ui_text(std::to_string(potions), k.r * .72f, k.x + k.r * .72f, k.y + k.r * .98f, CENTER, 0xffffffff, 0xe8e0c8ff, BOLD);
     }
 }
