@@ -5,3 +5,9 @@ __pycache__/
 *.dll
 *.u
 *.unr
+*.app/
+*.iso
+*.utx
+*.uax
+*.ogg
+*.usa
