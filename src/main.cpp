@@ -1,5 +1,6 @@
 // Puts the engine's libraries into the game's memory, connects them, and starts our launcher.
 #include "rt.h"
+#include "video.h"
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <condition_variable>
@@ -212,7 +213,7 @@ void run_guest_thread(u32 fn, u32 arg) {
     gil_unlock();
     cur = nullptr;
 }
-u64 now_ns() { return SDL_GetTicksNS() + 1000000000; }
+u64 now_ns() { return filming() ? film_clock() : SDL_GetTicksNS() + 1000000000; }
 u32 ticks() { return (u32)(now_ns() / 1000000); }
 u64 cpu_cycles() { return now_ns(); } // a processor of exactly 1000 MHz
 double load80(u32 a) {

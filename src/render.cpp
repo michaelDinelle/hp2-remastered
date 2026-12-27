@@ -41,7 +41,7 @@ u32 viewport;
 int width = 640, height = 480;
 static int scale = getenv("COS_SCALE") ? atoi(getenv("COS_SCALE")) : 2;
 static SDL_GLContext context;
-static GLuint program, vao, vbo, canvas_depth, u_use, white;
+static GLuint program, vao, vbo, world, world_color, world_depth, u_use, white; // world: the picture with four samples a point, for smooth edges
 GLuint canvas, canvas_color;
 int canvas_w, canvas_h;
 static std::vector<Vertex> batch;
@@ -119,18 +119,22 @@ static void size_canvas() {
     int w = width * scale, h = height * scale;
     if (canvas && w == canvas_w && h == canvas_h) return;
     canvas_w = w, canvas_h = h;
-    if (!canvas) glGenFramebuffers(1, &canvas), glGenTextures(1, &canvas_color), glGenRenderbuffers(1, &canvas_depth);
+    if (!canvas) glGenFramebuffers(1, &canvas), glGenTextures(1, &canvas_color), glGenFramebuffers(1, &world), glGenRenderbuffers(1, &world_color), glGenRenderbuffers(1, &world_depth);
     glBindTexture(GL_TEXTURE_2D, canvas_color);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     GLint window_buffer; // on an iPad the one that is bound is the one that is shown
     glGetIntegerv(GL_RENDERBUFFER_BINDING, &window_buffer);
-    glBindRenderbuffer(GL_RENDERBUFFER, canvas_depth);
-    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT32F, w, h);
+    int samples = old_look ? 0 : 4;
+    glBindRenderbuffer(GL_RENDERBUFFER, world_color), glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_RGBA8, w, h);
+    glBindRenderbuffer(GL_RENDERBUFFER, world_depth), glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_DEPTH_COMPONENT32F, w, h);
     glBindRenderbuffer(GL_RENDERBUFFER, window_buffer);
     glBindFramebuffer(GL_FRAMEBUFFER, canvas);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, canvas_color, 0);
-    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, canvas_depth);
+    glBindFramebuffer(GL_FRAMEBUFFER, world);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, world_color);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, world_depth);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) fatal("no canvas of %dx%d", w, h);
 }
 
 static void flush() {
@@ -204,6 +208,40 @@ static bool letters_for(u32 info) {
     }
     return false;
 }
+// Small pictures made for 640 x 480, drawn again with FINER times the points along smooth curves; color times transparency.
+enum { FINER = 4 };
+static std::unordered_set<GLuint> soft_pages;
+static void finer(std::vector<u32> &px, int w, int h) {
+    std::vector<float> a(w * h * 4), b(w * FINER * h * 4);
+    for (int i = 0; i < w * h; i++) {
+        float t = (px[i] >> 24) / 255.f;
+        for (int c = 0; c < 4; c++) a[i * 4 + c] = (px[i] >> 8 * c & 255) * (c < 3 ? t : 1);
+    }
+    auto along = [&](const std::vector<float> &from, std::vector<float> &to, int n, int step, int lines, int line, int out_step, int out_line) {
+        for (int l = 0; l < lines; l++)
+            for (int i = 0; i < n * FINER; i++) {
+                int at = (i + FINER / 2) / FINER - 1, f = (i + FINER / 2) % FINER; // between the points at and at + 1
+                float x = (f + .5f) / FINER, q[4];
+                for (int j = 0; j < 4; j++) {
+                    float d = fabsf(j - 1 - x);
+                    q[j] = d < 1 ? (7 * d * d * d - 12 * d * d + 16 / 3.f) / 6 : d < 2 ? (-7 / 3.f * d * d * d + 12 * d * d - 20 * d + 32 / 3.f) / 6 : 0;
+                }
+                for (int c = 0; c < 4; c++) {
+                    float v = 0;
+                    for (int j = 0; j < 4; j++) v += q[j] * from[(l * line + SDL_clamp(at + j - 1, 0, n - 1) * step) * 4 + c];
+                    to[(l * out_line + i * out_step) * 4 + c] = v;
+                }
+            }
+    };
+    along(a, b, w, 1, h, w, 1, w * FINER);
+    std::vector<float> r(w * FINER * h * FINER * 4);
+    along(b, r, h, w * FINER, w * FINER, 1, w * FINER, 1);
+    px.resize(w * h * FINER * FINER);
+    for (size_t i = 0; i < px.size(); i++) {
+        px[i] = 0;
+        for (int c = 0; c < 4; c++) px[i] |= (u32)SDL_clamp(r[i * 4 + c] + .5f, 0.f, 255.f) << 8 * c;
+    }
+}
 static GLuint texture(u32 info, u32 flags) {
     if (!info) return 0;
     bool masked = flags & PF_Masked, smooth = !(flags & PF_NoSmooth);
@@ -223,11 +261,6 @@ static GLuint texture(u32 info, u32 flags) {
         if (!mip || !M32(mip)) break;
         u32 data = M32(mip), w = M32(mip + 4), h = M32(mip + 8), n = w * h;
         if (!n || w > 4096 || h > 4096) break;
-        if (format == 3) {
-            glCompressedTexImage2D(GL_TEXTURE_2D, m, 0x83F1, w, h, 0, ((w + 3) / 4) * ((h + 3) / 4) * 8, &M8(data));
-            done++;
-            continue;
-        }
         px.resize(n);
         if (format == 0) {
             u32 pal[256], p = M32(info + T_Palette);
@@ -238,6 +271,16 @@ static GLuint texture(u32 info, u32 flags) {
             if (masked) pal[0] = 0;
             const u8 *s = &M8(data);
             for (u32 i = 0; i < n; i++) px[i] = pal[s[i]];
+            if (!smooth && !alpha && !old_look && w <= 256 && h <= 256) { // icons and the like
+                finer(px, w, h);
+                if (masked) soft_pages.insert(t.id);
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w * FINER, h * FINER, 0, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+                glGenerateMipmap(GL_TEXTURE_2D);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 2);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR), glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE), glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+                return t.id;
+            }
         } else if (format == 1) { // light: blue, green, red with 7 bits each
             const u8 *s = &M8(data);
             for (u32 i = 0; i < n; i++, s += 4)
@@ -350,7 +393,7 @@ REPLACE(ren_Flush, (u32, u32) {
     flush();
     for (auto &[k, t] : textures) glDeleteTextures(1, &t.id);
     textures.clear();
-    letter_pages.clear();
+    letter_pages.clear(), soft_pages.clear();
     now = {};
 })
 REPLACE(ren_Exec, (u32 o, u32 cmd, u32 ar) -> u32 { return 0; })
@@ -358,7 +401,7 @@ REPLACE(ren_Lock, (u32 o, Plane fscale, Plane fog, Plane clear, u32 flags, u32 h
     flash_scale = fscale, flash_fog = fog;
     wide_frame();
     size_canvas();
-    glBindFramebuffer(GL_FRAMEBUFFER, canvas);
+    glBindFramebuffer(GL_FRAMEBUFFER, world);
     glViewport(0, 0, canvas_w, canvas_h);
     glDisable(GL_SCISSOR_TEST);
     glEnable(GL_DEPTH_TEST), glDepthFunc(GL_LEQUAL), glDepthMask(GL_TRUE);
@@ -367,6 +410,12 @@ REPLACE(ren_Lock, (u32 o, Plane fscale, Plane fog, Plane clear, u32 flags, u32 h
     glUseProgram(program), glBindVertexArray(vao), glBindBuffer(GL_ARRAY_BUFFER, vbo);
     now = {};
 })
+static void finish() { // the samples become points of the canvas
+    flush();
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, world), glBindFramebuffer(GL_DRAW_FRAMEBUFFER, canvas);
+    glBlitFramebuffer(0, 0, canvas_w, canvas_h, 0, 0, canvas_w, canvas_h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    glBindFramebuffer(GL_FRAMEBUFFER, canvas);
+}
 bool grab_small(std::vector<u32> &to, int w, int h) {
     static GLuint f, t;
     if (!f) {
@@ -393,8 +442,9 @@ void to_picture(float &x, float &y) { // from the window's points to the 480 lin
     x = (x - w / 2.f) * k + width / 2.f, y = (y - h / 2.f) * k + height / 2.f;
 }
 REPLACE(ren_Unlock, (u32 o, u32 show) {
-    flush();
-    if (show) {
+    if (!show) return flush();
+    finish();
+    {
         menu_tick();
         ui_brightness(settings.bright);
         menu_draw();
@@ -412,7 +462,7 @@ REPLACE(ren_Unlock, (u32 o, u32 show) {
         SDL_SaveBMP(s, shot.c_str()), SDL_DestroySurface(s);
         shot.clear();
     }
-    if (!show) return;
+    film_picture(canvas_w, canvas_h);
     static bool count = getenv("COS_FPS");
     static u64 from = now_ns();
     static int pictures;
@@ -516,7 +566,7 @@ REPLACE(ren_DrawTile, (u32 o, u32 frame, u32 info, float x, float y, float xl, f
     if (pal && M8(pal + 0x203) != 0xff && !(flags & PF_Translucent)) flags |= PF_Highlighted;
     State s;
     s.tex[0] = texture(info, flags);
-    if (letter_pages.count(s.tex[0]) && !(flags & (PF_Translucent | PF_Modulated))) flags = (flags & ~PF_Masked) | PF_Highlighted;
+    if ((letter_pages.count(s.tex[0]) || soft_pages.count(s.tex[0])) && !(flags & (PF_Translucent | PF_Modulated))) flags = (flags & ~PF_Masked) | PF_Highlighted;
     s.flags = flags;
     use(s);
     float us = over(info, T_USize, T_UScale), vs = over(info, T_VSize, T_VScale);
@@ -568,7 +618,7 @@ REPLACE(ren_PushHit, (u32, u32, u32) {})
 REPLACE(ren_PopHit, (u32, u32, u32) {})
 REPLACE(ren_GetStats, (u32, u32 to) { M16(to) = 0; })
 REPLACE(ren_ReadPixels, (u32, u32 to) {
-    flush();
+    finish();
     std::vector<u32> p(canvas_w * canvas_h);
     glReadPixels(0, 0, canvas_w, canvas_h, GL_RGBA, GL_UNSIGNED_BYTE, p.data());
     for (int y = 0; y < height; y++)
@@ -576,6 +626,8 @@ REPLACE(ren_ReadPixels, (u32, u32 to) {
             u32 c = p[(canvas_h - 1 - y * scale) * canvas_w + x * scale];
             M32(to + 4 * (y * width + x)) = (c & 0xff00ff00) | (c & 255) << 16 | (c >> 16 & 255);
         }
+
+    glBindFramebuffer(GL_FRAMEBUFFER, world);
 })
 REPLACE(ren_GetOsSurface, (u32, u32, u32) -> u32 { return 0; })
 REPLACE(ren_PrecacheTexture, (u32, u32 info, u32 flags) { texture(info, flags); })

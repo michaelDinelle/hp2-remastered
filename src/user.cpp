@@ -316,6 +316,8 @@ static void script() {
             u32 p = var(o, "Location");
             logf_("%s %s at %.0f %.0f %.0f sells %d\n", name_of(class_of(o)).c_str(), name_of(o).c_str(), p ? F32(p) : 0, p ? F32(p + 4) : 0, p ? F32(p + 8) : 0, var(o, "CharacterSells") ? M8(var(o, "CharacterSells")) : 0);
         });
+        else if (!strcmp(c, "take")) take(a);
+        else if (!strcmp(c, "cut")) take(nullptr);
         else if (!strcmp(c, "crash")) M32(0) = 1; // to see whether the report is good
         else if (!strcmp(c, "chapter")) { // chapter GSTATE070 Grounds_hub.unr: go there as the story does
             char st[32] = {}, map[64] = {};

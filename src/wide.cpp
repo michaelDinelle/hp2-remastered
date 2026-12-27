@@ -63,7 +63,11 @@ void frame_master(Ctx *c) {
 }
 void init_wide() {
     // The menu book is made for 640 x 480: its buttons get that much canvas, in the middle...
-    hook("RenderUWindow", "HPConsole", [](Call &k) { shopping() ? k.go() : in_the_middle(k); }); // a shop has its buttons in the wide picture
+    hook("RenderUWindow", "HPConsole", [](Call &k) {
+        if (shopping()) return k.go();
+        if (!old_look && !hide_flat && game_menu_open() && flag(book(), "bShowBackground")) flat(0, 0, width, 480, 0xff180a08); // its frame has holes at the corners
+        in_the_middle(k);
+    }); // a shop has its buttons in the wide picture
     // ...but its background goes from edge to edge: six pieces, of which the middle ones grow.
     hook("ScaleAndDraw", "FEBook", [](Call &k) {
         grow = true;
@@ -86,7 +90,8 @@ void init_wide() {
     // Harry on the loading screen, not stretched
     hook("DrawLevelAction", "baseConsole", [](Call &k) {
         extern void loading_picture();
-        if (!flag(player(), "bShowLoadingScreen") && !M8(var(obj(player(), "Level"), "LevelAction"))) return k.go();
+        u8 action = M8(var(obj(player(), "Level"), "LevelAction")); // 1: loading
+        if (old_look || !(action == 1 || (action && flag(player(), "bShowLoadingScreen")))) return k.go();
         flat(0, 0, width, 480, 0xff080808);
         in_the_middle(k);
         loading_picture();

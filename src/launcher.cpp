@@ -507,8 +507,9 @@ void launch(const std::string &command_line) {
         u32 bits;
         memcpy(&bits, &dt, 4);
         guest_call(tick, {bits}, engine);
+        film_sound();
         guest_call(rate, {}, engine);
-        if (double most = fpop(cur); most > 0)
+        if (double most = fpop(cur); most > 0 && !filming())
             if (s64 left = (s64)(last + 1e9 / most) - (s64)now_ns(); left > 0) {
                 Unlocked u;
                 SDL_DelayPrecise(left);

@@ -153,7 +153,7 @@ def unpack(copy):
             from_disc(tmp / 'disc', tmp, to)
     if not known(to / 'System'):
         stop('This is another edition of the game than the one that is understood so far (PC, United Kingdom, 2002).')
-    for f in (to / 'System').iterdir():
+    for f in list(to.rglob('*')):
         if any(Path(f.name.lower()).match(p) for p in DROP):
             f.unlink()
     to.rename(GAME)

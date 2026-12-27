@@ -16,6 +16,12 @@ struct View {
 extern View view;
 void original_look(bool on);
 extern bool old_look;
+// film.cpp
+bool filming();
+u64 film_clock();
+void take(const char *name); // null ends it
+void film_picture(int w, int h);
+void film_sound();
 void to_picture(float &x, float &y);
 extern bool in_corner;
 extern float inset_left, inset_right;

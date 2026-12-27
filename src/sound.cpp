@@ -84,13 +84,20 @@ static void mix(float *to, int frames) {
         s.left = l, s.right = r;
     }
 }
+void sound_mix(float *b, int frames) {
+    memset(b, 0, frames * 8);
+    mix(b, frames);
+    for (int i = 0; i < frames * 2; i++) {
+        float &v = b[i];
+        v = v > .8f ? .8f + .2f * tanhf((v - .8f) * 5) : v < -.8f ? -.8f + .2f * tanhf((v + .8f) * 5) : v;
+    }
+}
 static void SDLCALL feed(void *, SDL_AudioStream *st, int more, int) {
     static std::vector<float> b;
     int frames = more / 8;
     if (frames <= 0) return;
-    b.assign(frames * 2, 0);
-    mix(b.data(), frames);
-    for (float &v : b) v = v > .8f ? .8f + .2f * tanhf((v - .8f) * 5) : v < -.8f ? -.8f + .2f * tanhf((v + .8f) * 5) : v;
+    b.resize(frames * 2);
+    sound_mix(b.data(), frames);
     SDL_PutAudioStreamData(st, b.data(), frames * 8);
 }
 static void start() {
@@ -103,6 +110,7 @@ static void start() {
         }
         for (float &v : filter[p]) v /= sum;
     }
+    if (filming()) return;
     if (hidden) setenv("SDL_AUDIO_DRIVER", "dummy", 1);
     SDL_AudioSpec spec = {SDL_AUDIO_F32, 2, 48000};
     if (!SDL_InitSubSystem(SDL_INIT_AUDIO) || !(out = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, feed, nullptr)))
