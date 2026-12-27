@@ -459,6 +459,18 @@ void console(const char *command) { // as if typed in: the game's own commands a
     guest_call(exec, {line, M32(core("?GLog@@3PAVFOutputDevice@@A"))}, viewport + at);
     gfree(line);
 }
+// Pictures appear at the screen's even beat, but the clock is read whenever the last one happened to be ready: 4 ms, then
+// 10, then 8. Steps like that are seen as a tremble. So the game gets the usual length, and what is left over bit by bit.
+float step_seconds = 1 / 60.f;
+static float even(float real) {
+    static float usual, owed;
+    if (filming()) return real;
+    if (real > .07f || usual == 0) return usual = SDL_min(real, 1 / 60.f), owed = 0, real; // a level was loading
+    usual += (real - usual) * .06f, owed += real - usual;
+    float back = SDL_clamp(owed * .08f, usual * -.12f, usual * .12f);
+    owed -= back;
+    return usual + back;
+}
 void launch(const std::string &command_line) {
     for (const char *l : {"Core", "Engine", "Window"}) load_library(l);
     set("Core", "?hInstance@@3PAUHINSTANCE__@@A", 0x400000);
@@ -502,18 +514,20 @@ void launch(const std::string &command_line) {
         }
         sound_pause(false);
         u64 t = now_ns();
-        float dt = (float)((t - last) / 1e9);
+        float dt = step_seconds = even((float)((t - last) / 1e9));
         last = t;
         u32 bits;
         memcpy(&bits, &dt, 4);
         guest_call(tick, {bits}, engine);
         film_sound();
         guest_call(rate, {}, engine);
-        if (double most = fpop(cur); most > 0 && !filming())
+        double most_ = 0; // TEST
+        if (double most = most_ = fpop(cur); most > 0 && !filming())
             if (s64 left = (s64)(last + 1e9 / most) - (s64)now_ns(); left > 0) {
                 Unlocked u;
                 SDL_DelayPrecise(left);
             }
+        if (static bool pace = getenv("COS_PACE"); pace) logf_("pace %.3f work %.3f most %.0f\n", dt * 1000, (now_ns() - t) / 1e6, most_); // TEST
     }
     set("Core", "?GIsRunning@@3HA", 0);
     guest_call(core("?appPreExit@@YAXXZ"), {});

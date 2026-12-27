@@ -128,7 +128,7 @@ static void apply() { // to the game: called after a change, and in every new le
     if (u32 a = var(h, "MouseSensitivity")) F32(a) = 2 + s.speed * 15; // in the middle 100 points of the mouse turn Harry by 17 degrees
     set_flag(h, "bMaxMouseSmoothing", s.old_look);
     if (u32 a = var(h, "Difficulty")) M8(a) = s.difficulty;
-    if (!hidden) SDL_GL_SetSwapInterval(s.sync ? 1 : 0);
+    keep_beat(true);
     original_look(s.old_look);
     full_screen(s.full);
 }

@@ -36,10 +36,7 @@ static float film; // 0 the lens of play, 1 that of scenes
 static void choose_lens(u32 at, u32 turn) {
     static float was[3];
     static s32 turned[2];
-    static u64 before;
-    u64 now = now_ns();
-    float dt = SDL_min((now - before) / 1e9f, .1f), way = 0;
-    before = now;
+    float dt = SDL_min(step_seconds, .1f), way = 0;
     for (int i = 0; i < 3; i++) way += (F32(at + 4 * i) - was[i]) * (F32(at + 4 * i) - was[i]), was[i] = F32(at + 4 * i);
     bool cut = way > 64 * 64;
     for (int i = 0; i < 2; i++) cut |= abs((s16)(M32(turn + 4 * i) - turned[i])) > 2200, turned[i] = M32(turn + 4 * i);
@@ -111,12 +108,9 @@ void init_wide() {
         if (old_look) return k.go();
         static u32 check = export_addr("Engine", "?SingleLineCheck@ULevel@@UAEHAAUFCheckResult@@PAVAActor@@ABVFVector@@2KV4@E@Z"), hit = gmalloc(64), from = gmalloc(12), to = gmalloc(12);
         static float yaw, turning;
-        static u64 before;
         u32 at = var(k.self, "vDestPosition"), target = var(obj(k.self, "CamTarget"), "Location"), harry = player(), speed = var(harry, "Velocity");
         u32 now_at = var(k.self, "fCurrLookAtDistance"), dest = var(k.self, "fDestLookAtDistance");
-        u64 now = now_ns();
-        float dt = SDL_clamp((now - before) / 1e9f, .001f, .1f), d[3], wish = F32(now_at), full = SDL_max(wish, F32(dest)), len = 0;
-        before = now;
+        float dt = SDL_clamp(step_seconds, .001f, .1f), d[3], wish = F32(now_at), full = SDL_max(wish, F32(dest)), len = 0;
         k.go();
         float wall = F32(now_at); // never behind it
         for (int i = 0; i < 3; i++) d[i] = F32(at + 4 * i) - F32(target + 4 * i), len += d[i] * d[i];
@@ -165,15 +159,12 @@ void init_wide() {
         tilting = false, hand_tilted = 0;
     });
     hook("ApplyMouseYToDestPitch", "BaseCam", [](Call &k) {
-        static u64 before;
         u32 tilt = var(k.self, "rDestRotation");
-        u64 now = now_ns();
-        float dt = SDL_clamp((now - before) / 1e9f, .001f, .1f);
-        before = now;
+        float dt = SDL_clamp(step_seconds, .001f, .1f);
         if (old_look) return k.go();
         s32 was = (s16)M32(tilt);
         k.go();
-        if (fabsf(real(k.self, "fMouseDeltaY")) > .01f) hand_tilted = now, tilting = false;
+        if (fabsf(real(k.self, "fMouseDeltaY")) > .01f) hand_tilted = now_ns(), tilting = false;
         if (!tilting) return;
         float left = tilt_to - was;
         M32(tilt) = was + (s32)lroundf(left * (1 - expf(-dt * tilt_pace)));

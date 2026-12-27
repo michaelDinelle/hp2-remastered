@@ -5,6 +5,7 @@ extern bool hidden;        // for tests: nothing on the screen, no sound
 void make_window(int w, int h);
 extern int width, height;          // the game's own picture: 480 lines
 void check_shape();                // call it often: follows the window
+void keep_beat(bool now = false); // with the screen the window is on
 void screenshot(const char *path); // at the end of the next picture
 void console(const char *command); // as if typed into the engine's console
 struct View {
@@ -18,6 +19,7 @@ void original_look(bool on);
 extern bool old_look;
 // film.cpp
 bool filming();
+extern float step_seconds; // how long this step of the game is
 u64 film_clock();
 void take(const char *name); // null ends it
 void film_picture(int w, int h);
