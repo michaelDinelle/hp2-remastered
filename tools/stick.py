@@ -82,6 +82,7 @@ for z in np.linspace(-1, 1, 70)[:-1]:
     if abs(z - .5) < .015:
         layer(z * thick, glass, 1.25)
 layer(thick, front, 1.1)
+b.crop((90, 90, 910, 730)).resize((410, 320), Image.LANCZOS).save(art / 'emblem.png')
 b = b.rotate(-14, Image.BICUBIC, expand=True)
 shade = Image.new('RGBA', b.size, (0, 0, 20, 0))
 shade.putalpha(b.getchannel('A').filter(ImageFilter.GaussianBlur(22)).point(lambda v: int(v * .7)))

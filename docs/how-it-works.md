@@ -1,0 +1,29 @@
+# How it works
+
+## From the disc to a program
+
+`remaster.py` unpacks the disc, checks that the engine's libraries are the ones it knows, and calls `tools/recomp.py`. That reads Core, Engine, Fire, Render, Editor, Window, WinDrv, D3DDrv and ALAudio, 32,000 functions, and writes each as a C++ function that does the same to a small model of the old processor (`src/cpu.h`). Functions listed in `src/replaced.txt` are done by us instead, by their real names.
+
+The game believes it has 4 GB of memory of its own, at a fixed distance in ours, so an address of 2002 is an address plus a constant.
+
+## Standing in for 2002
+
+| | |
+|---|---|
+| `src/kernel.cpp`, `crt.cpp`, `user.cpp` | Windows: files, threads, windows, keys, mouse |
+| `src/throw.cpp` | C++ exceptions, as Microsoft laid them out |
+| `src/render.cpp` | The graphics driver, in OpenGL 4.1 or ES 3. All light pictures lie on one sheet, so that walls of one kind are drawn together |
+| `src/sound.cpp` | OpenAL and Ogg Vorbis |
+| `src/launcher.cpp` | What `Game.exe` did: memory, settings, start, main loop |
+
+## The remaster
+
+The game's rules are written in UnrealScript, and those scripts still run as they are. `src/script.h` can read and set their variables, call their functions, and wrap them.
+
+| | |
+|---|---|
+| `src/wide.cpp` | The lens, scenes without borders, what was glued to 640 points, the camera's body |
+| `src/letters.mm` | The game's fonts, drawn again |
+| `src/menu.cpp`, `ui.cpp` | Start menu, options, saved games, subtitles, the butterfly |
+| `src/touch.cpp` | Fingers |
+| `src/film.cpp` | Films for the page: every picture lasts exactly a sixtieth of a second, however long it takes |

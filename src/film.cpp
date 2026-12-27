@@ -28,7 +28,7 @@ void take(const char *name) {
     extern int canvas_w, canvas_h;
     std::string d = std::string(folder()) + "/" + name;
     char c[900];
-    snprintf(c, sizeof c, "ffmpeg -v error -y -f rawvideo -pix_fmt rgba -s %dx%d -r 60 -i - -vf vflip,scale=1920:1080:flags=lanczos -c:v libx264 -preset ultrafast -qp 6 -pix_fmt yuv444p '%s.mkv'", canvas_w, canvas_h, d.c_str());
+    snprintf(c, sizeof c, "ffmpeg -v error -y -f rawvideo -pix_fmt rgba -s %dx%d -r 60 -i - -vf vflip,scale=%d:1080:flags=lanczos -c:v libx264 -preset ultrafast -qp 6 -pix_fmt yuv444p '%s.mkv'", canvas_w, canvas_h, abs(canvas_w * 1080 / canvas_h - 1920) < 9 ? 1920 : (canvas_w * 540 / canvas_h) * 2, d.c_str());
     pic = popen(c, "w"), snd = fopen((d + ".f32").c_str(), "wb");
 }
 void film_picture(int w, int h) { // the finished canvas is bound

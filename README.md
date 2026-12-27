@@ -1,22 +1,81 @@
-# Harry Potter and the Chamber of Secrets (2002), native
+<p align="center">
+  <img src="art/emblem.png" width="110" alt="">
+</p>
+<h1 align="center">Harry Potter and the Chamber of Secrets, remastered</h1>
+<p align="center">
+  The PC game of 2002, running natively on <b>Mac, iPad and iPhone</b>.<br>
+  True widescreen, sharp letters, modern controls, touch. No emulator, no Wine: the original game code, translated for today's processors.
+</p>
+<p align="center">
+  <a href="LICENSE"><img src="media/badges/license.svg" alt="MIT license"></a>
+  <a href="https://x.com/michaeldinelle"><img src="media/badges/x.svg" alt="Follow @michaeldinelle on X"></a>
+  <a href="https://ko-fi.com/michaeldinelle"><img src="media/badges/kofi.svg" alt="Support on Ko-fi"></a>
+</p>
 
-The PC game runs on Unreal Engine 1 (version 433, changed by KnowWonder). Its libraries are translated from x86 to C++
-and compiled for this computer; Windows, Direct3D, OpenAL and the game's launcher are replaced by our own code. Nothing
-of the game is, or may be, in this repository.
+**This project contains no part of the game.** You bring your own disc, and everything is made on your computer from it.
 
-    ../game            the installed game, laid out from the player's disc (System, Maps, Textures, Sounds, Music, Help)
-    tools/recomp.py    translates Core, Engine, Fire, Render, Editor, Window, WinDrv, D3DDrv and ALAudio
-    src/replaced.txt   functions of theirs that we do ourselves, by their real names
-    src/launcher.cpp   what Game.exe did: memory, files, settings, start, main loop
-    src/render.cpp     the graphics driver (OpenGL)      src/sound.cpp   the mixer and Ogg Vorbis
-    src/user.cpp       window, keyboard, mouse           src/throw.cpp   C++ exceptions as Microsoft laid them out
-    src/script.cpp     COS_CALLS=1 lists every call the game's scripts make
+## Make it yours
 
-Build: `python tools/recomp.py ../game/System build/gen` (needs pefile, capstone), `make -j build/chamber`, `./app.sh`.
-Test: `./run.sh 30 Entryhall_hub.unr` runs unseen and silent; COS_SCRIPT=file gives it input (see `script()` in
-user.cpp). `python3 tests/levels.py build/chamber ../game build/levels` opens all 42 levels.
+You need a Mac and your copy of the PC game (the edition of the United Kingdom, 2002).
 
-`Game.exe` is the one file under SafeDisc. It is not read, unpacked or needed: it held only the launcher and the start
-menu (New Game, Load Game, Options), which is why there is no start menu yet and the app begins in Privet Drive.
+```bash
+./remaster "/path/to/your disc.iso"
+```
 
-Cutscene scripts belong in `System/Cutscenes`; without them scenes stay black.
+A drive with the disc in it, or a folder with the installed game, will do as well. About a minute later *Chamber of Secrets.app* lies in this folder. If a free tool is missing, it says which one and how to get it.
+
+On an iPad or iPhone, with Xcode and your Apple Account added to it:
+
+```bash
+./remaster --for ipad
+```
+
+Or open the folder in a coding agent, tell it where your disc is and say *"make this for me"*. [AGENTS.md](AGENTS.md) tells it the rest.
+
+## What is new
+
+| | 2002 | Now |
+|---|---|---|
+| **Picture** | 640 x 480, 4:3 | Any screen at full sharpness with smooth edges, and more of Hogwarts at the sides instead of a stretched one |
+| **Scenes** | Black borders above and below | Fill the screen. All can be skipped |
+| **Letters and icons** | Drawn for 480 lines | Drawn again, four times as fine |
+| **Camera** | Followed the mouse an eighth of a second later, and looked into walls | Turns with your hand, keeps off the walls. What comes too close melts away |
+| **Menus** | A separate little program | A start menu over the living castle, options that change the world behind them, saved games with a picture and a place |
+| **Controls** | Arrow keys and a pointer | Also WASD, controllers and fingers. Every menu works with arrows and Enter |
+| **Loading** | Long enough to read the tip | Under a second |
+
+Spells, creatures, jumps and secrets are untouched. If you miss 2002: *Options, Picture, Look, Original 2002*.
+
+## Controls
+
+| | Keyboard and mouse | Controller | Fingers |
+|---|---|---|---|
+| **Move** | W A S D or arrows | Left stick | Stick on the left |
+| **Look** | Mouse | Right stick | Drag anywhere |
+| **Cast** | Left button | X, right trigger | Wand |
+| **Jump** | Right button | A | Red arrow |
+| **Drink a potion, next spell in a duel** | Space | Y | Flask; tap a spell |
+| **Map, menu** | Tab, Esc | Back, Start | Star, book |
+| **Skip a scene** | Enter | B | *Skip* |
+
+Every key can be changed under *Options, Controls*.
+
+## Where it runs
+
+| | What you need | How it was tested |
+|---|---|---|
+| **Mac** | macOS 11 or newer | All 42 levels and a rough run through every chapter on Apple silicon with macOS 27 |
+| **iPad, iPhone** | iOS 16 or newer | In the simulator, in the shapes of an iPad and an iPhone |
+| **Controllers** | What SDL knows, which is nearly all | The code is there; no real one has been held in hand yet |
+
+If something goes wrong, the game keeps a report next to your saved games, in *Library/Application Support/Chamber of Secrets*.
+
+## How it works
+
+The game runs on Unreal Engine 1. The project reads the engine's own libraries on your disc and writes the same steps as C++, which is compiled for your processor. Around that stands a small stand-in for Windows, for the 3D card and for the sound card of 2002, and around that the remaster. The copy-protected launcher is never read: it held only the start menu, which is new here anyway. [More](docs/how-it-works.md).
+
+## Fair and square
+
+- Harry Potter belongs to its author and to Warner Bros., the game to Electronic Arts. This is a fan's work, not made, supported or approved by any of them.
+- You need your own copy. The finished app contains the game, so **do not pass it on**.
+- The code here is under the [MIT license](LICENSE); [other people's work](THIRD-PARTY.md) under theirs.
