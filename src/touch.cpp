@@ -27,7 +27,7 @@ struct Finger {
     int role;
     float x0, y0, x, y;
     u64 since;
-    bool moved;
+    bool moved, slides = false;
 };
 static std::vector<Finger> fingers;
 static std::deque<std::pair<u64, bool>> clicks;
@@ -70,7 +70,6 @@ void touch_event(const SDL_Event &e) {
         auto taken = [&](int r) { return std::any_of(fingers.begin(), fingers.end(), [&](const Finger &f) { return f.role == r; }); };
         if (in_menu()) {
             role = POINT, play_point(x, y);
-            if (menu_open()) menu_click(true);
         } else if (scene_on()) {
             role = IDLE;
             if (on_skip(x, y)) tap_key(13);
@@ -86,6 +85,7 @@ void touch_event(const SDL_Event &e) {
             if (role == LOOK && x < stick_x + 1.7f * stick_r && y > stick_y - 1.7f * stick_r && !taken(STICK)) role = STICK, held = true;
         }
         fingers.push_back({e.tfinger.fingerID, role, x, y, x, y, now, false});
+        if (role == POINT && menu_open() && menu_slides()) fingers.back().slides = true, menu_click(true);
         if (role >= 0) press(role, true);
         if (role == STICK) push(fingers.back());
         return;
@@ -94,14 +94,17 @@ void touch_event(const SDL_Event &e) {
     Finger &f = *i;
     float dx = x - f.x, dy = y - f.y;
     if (e.type == SDL_EVENT_FINGER_MOTION) {
-        if (f.role == POINT) play_point(x, y);
+        bool list = f.role == POINT && menu_open() && !f.slides; // it moves the list, and chooses only when it did not
+        if (list && f.moved) menu_scroll(-dy);
+        if (f.role == POINT && !list) play_point(x, y);
         f.x = x, f.y = y, f.moved |= hypotf(x - f.x0, y - f.y0) > 8;
         if ((f.role == LOOK && f.moved) || f.role == B_CAST) play_look(dx * 3.4f, dy * 2.6f); // aim with the same thumb
         if (f.role == STICK) push(f);
         return;
     }
     if (f.role == POINT) {
-        if (menu_open()) menu_click(false);
+        if (menu_open() && !f.slides && !f.moved) menu_click(true);
+        if (menu_open() || f.slides) menu_click(false);
         else if (!f.moved) clicks.push_back({now + 50, true}), clicks.push_back({now + 120, false}); // the book believes a click only where its pointer has been
     }
     let_go(f);

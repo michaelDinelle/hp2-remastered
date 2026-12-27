@@ -169,7 +169,7 @@ static bool to_menu(int v, bool on) {
     if (!on) return true;
     if (menu_grab(v)) return true;
     static const int keys[][2] = {{38, M_UP}, {40, M_DOWN}, {37, M_LEFT}, {39, M_RIGHT}, {'W', M_UP}, {'S', M_DOWN}, {'A', M_LEFT}, {'D', M_RIGHT},
-                                  {13, M_OK}, {32, M_OK}, {27, M_BACK}, {8, M_BACK}, {9, M_NEXT}, {'E', M_NEXT}, {'Q', M_PREV}, {33, M_PREV}, {34, M_NEXT}};
+                                  {13, M_OK}, {32, M_OK}, {27, M_BACK}, {8, M_BACK}, {9, M_NEXT}, {'E', M_NEXT}, {'Q', M_PREV}, {33, M_PREV}, {34, M_NEXT}, {46, M_DELETE}};
     for (auto &k : keys)
         if (k[0] == v) menu_press((MenuKey)k[1]);
     return true;
@@ -412,7 +412,7 @@ static void pad_button(int b, bool on) {
     case SDL_GAMEPAD_BUTTON_SOUTH: return menu ? key(13, on) : button(1, on); // jump
     case SDL_GAMEPAD_BUTTON_EAST: return key(menu ? 27 : 13, on);              // back, or skip a scene
     case SDL_GAMEPAD_BUTTON_WEST: return button(0, on);                        // cast
-    case SDL_GAMEPAD_BUTTON_NORTH: return key(32, on);                         // potion
+    case SDL_GAMEPAD_BUTTON_NORTH: return key(menu_open() ? 46 : 32, on);      // potion; delete
     case SDL_GAMEPAD_BUTTON_START: return key(27, on);
     case SDL_GAMEPAD_BUTTON_BACK: return key(9, on); // map
     case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: return menu_open() ? key('Q', on) : key(32, on);
@@ -441,6 +441,7 @@ static bool over_window(float &x, float &y) { // asks the screen: SDL knows of n
     to_picture(x, y);
     return in;
 }
+bool pad_used() { return by_pad; }
 bool pointer(float &x, float &y) {
     bool here = hidden ? mouse_moved : over_window(x, y); // in tests nothing points until a script does
     x = (float)mouse_x, y = (float)mouse_y;

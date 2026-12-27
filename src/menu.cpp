@@ -6,6 +6,7 @@
 #include "video.h"
 #include <algorithm>
 #include <dirent.h>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <stdarg.h>
@@ -21,10 +22,14 @@ struct Row {
     std::function<void(int)> turn;       // left and right
     float slider = -1;                   // 0..1, or none
     std::function<void(float)> drag;
-    bool on = true;
+    const char *section = nullptr;       // a heading above it
+    std::vector<std::string> all;        // everything it can be
 };
 static Page page, behind[4];
-static int hot_behind[4], depth, hot, top, tab, grab = -1;
+static int hot_behind[4], depth, hot, tab, grab = -1;
+static bool above;         // the arrows are in the bar on top...
+static int cell;           // ...at this part of it: 0 is the way back, then the pages
+static float scroll, wish; // how far the list has moved up, and how far it should
 static std::vector<Row> rows;
 static float mouse_x = -1, mouse_y = -1, opened, glide;
 static bool dragging, titled; // titled: there is no game behind the menu
@@ -205,7 +210,7 @@ void saved(const std::string &file) {
 }
 
 // --- moving between pages ---
-static void show(Page p) { page = p, hot = top = 0, grab = -1, dragging = false, opened = seconds(); }
+static void show(Page p) { page = p, hot = 0, grab = -1, above = dragging = false, scroll = wish = 0, opened = seconds(); }
 static void go(Page p) { hot_behind[depth & 3] = hot, behind[depth++ & 3] = page, show(p); }
 static void back() {
     if (page == START) return;
@@ -337,6 +342,7 @@ static Row slide(const char *label, float &v, float lo, float hi, float step, co
 static Row choice(const char *label, bool &v, const char *help, const char *on = "On", const char *off = "Off") {
     Row r;
     r.label = label, r.help = help, r.value = v ? on : off;
+    r.all = {on, off};
     r.act = [&v] { v = !v, apply(); };
     r.turn = [&v](int) { v = !v, apply(); };
     return r;
@@ -368,44 +374,55 @@ static void build() {
                                 else ask("Load this game? What happened since your last save will be lost.", [n] { load(n); });
                             }});
         }
-        if (rows.empty()) add("There are no saved games yet", [] { back(); }, "The game saves itself when you touch one of the glowing books");
+        if (rows.empty()) add("There are no saved games yet", [] { back(); }, "The game is saved when Harry touches one of the glowing books.");
+        rows[0].section = "Your games";
     } else if (page == ASK) {
         add("Yes", [] { auto f = yes; back(), f(); });
         add("No", [] { back(); });
     } else if (page == OPTIONS) {
         Settings &s = settings;
+        const char *section = nullptr;
+        auto put = [&](Row r) { r.section = section, section = nullptr, rows.push_back(r); };
         if (tab == 0) {
-            rows.push_back(slide("Field of view", s.lens, .8f, 1.35f, .05f, "How much of the world you see around Harry", [] {
+            section = "View";
+            put(slide("Field of view", s.lens, .8f, 1.35f, .05f, "How much of the world you see to Harry's left and right. A wide view shows more, a narrow one brings everything closer.", [] {
                 float k = (float)width / 480 / (4 / 3.f);
                 return std::to_string((int)(2 * atanf(k * settings.lens) * 180 / (float)M_PI + .5f)) + "\u00b0";
             }));
-            rows.push_back(slide("Brightness", s.bright, 0, 1, .05f, "Until you can just make out the dark corners"));
-            if (!PAD) rows.push_back(choice("Window", s.full, "Also with \u2318F", "Full screen", "Window"));
-            rows.push_back(choice("Smooth pictures", s.sync, "Waits for the screen, so that no picture is torn"));
-            rows.push_back(choice("Look", s.old_look, "As it was in 2002: 640 by 480 points, black borders and all", "Original 2002", "Remastered"));
+            put(slide("Brightness", s.bright, 0, 1, .05f, "Set it so that you can only just make out what is in the dark corners."));
+            put(choice("Camera shake", s.shake, "The picture trembles when something heavy lands nearby."));
+            section = "Screen";
+            if (!PAD) put(choice("Window", s.full, "The whole screen, or a window beside your other ones. \u2318F changes it at any time.", "Full screen", "Window"));
+            put(choice("Smooth pictures", s.sync, "Every picture waits for the screen, so that none is torn in two."));
+            put(choice("Look", s.old_look, "Original shows the game as it was in 2002: 640 by 480 points, black borders and all.", "Original 2002", "Remastered"));
         } else if (tab == 1) {
-            rows.push_back(slide("Music", s.music, 0, 1, .05f, "The orchestra"));
-            rows.push_back(slide("Sounds and voices", s.sound, 0, 1, .05f, "Spells, steps and everyone's voices"));
-            rows.push_back(choice("Subtitles", s.subtitles, "What people say, in writing"));
+            section = "Volume";
+            put(slide("Music", s.music, 0, 1, .05f, "How loud the orchestra plays."));
+            put(slide("Sounds and voices", s.sound, 0, 1, .05f, "Spells, footsteps, and everyone at Hogwarts who has something to say."));
+            section = "Words";
+            put(choice("Subtitles", s.subtitles, "What people say, in writing at the foot of the picture."));
         } else if (tab == 2) {
-            rows.push_back(slide("Mouse speed", s.speed, 0, 1, .05f, "How quickly you look around"));
-            rows.push_back(choice("Look up and down", s.invert, "Which way the view tips when you push the mouse away", "Inverted", "Normal"));
-            rows.push_back(choice("Camera", s.center, "Whether the camera swings back behind Harry by itself", "Follows Harry", "Stays put"));
-            for (int i = 0; i < (int)SDL_arraysize(actions); i++) {
+            section = "Looking around";
+            put(slide(touch ? "Speed of the view" : "Mouse speed", s.speed, 0, 1, .05f, touch ? "How far the view turns when your finger moves." : "How far the view turns when your hand moves."));
+            put(choice("Up and down", s.invert, "Which way the view tips when you push away from you.", "Inverted", "Normal"));
+            put(choice("Camera", s.center, "Follows Harry: it levels itself while he walks, and comes round when you steer with one thumb. Stays put: only you move it.", "Follows Harry", "Stays put"));
+            if (!touch) section = "Keys";
+            for (int i = 0; !touch && i < (int)SDL_arraysize(actions); i++) {
                 Row r;
                 r.label = actions[i].label, r.value = grab == i ? "press a key..." : keys_for(actions[i]);
-                r.help = grab == i ? "Esc leaves it as it was" : "Enter, then the key you want";
+                r.help = grab == i ? "Press the key or mouse button you want for this. Esc leaves it as it was." : "Press Enter, and then the key or mouse button you want for this.";
                 r.act = [i] { grab = i; };
-                rows.push_back(r);
+                put(r);
             }
         } else {
+            section = "Harry's year";
             Row r;
-            r.label = "Difficulty", r.value = levels[SDL_clamp(s.difficulty, 0, 2)], r.help = "How hard creatures hit";
+            r.label = "Difficulty", r.value = levels[SDL_clamp(s.difficulty, 0, 2)], r.help = "How hard creatures hit. You can change it whenever you like.";
+            r.all = {levels[0], levels[1], levels[2]};
             r.turn = [](int d) { settings.difficulty = (settings.difficulty + d + 3) % 3, apply(); };
             r.act = [] { settings.difficulty = (settings.difficulty + 1) % 3, apply(); };
-            rows.push_back(r);
-            rows.push_back(choice("Drink potions by himself", s.quaff, "Harry takes a Wiggenweld Potion before it is too late"));
-            rows.push_back(choice("Shaking picture", s.shake, "When something heavy lands"));
+            put(r);
+            put(choice("Automatic potions", s.quaff, "Harry takes a Wiggenweld Potion by himself, if he has one, before it is too late."));
         }
     }
     hot = SDL_clamp(hot, 0, (int)rows.size() - 1);
@@ -417,39 +434,99 @@ struct Box {
     bool in(float a, float b) const { return a >= x && a < x + w && b >= y && b < y + h; }
 };
 static const float LEFT_X = 44;
-static Box panel() {
-    if (page == OPTIONS) return {28, 26, 440, 428};
-    if (page == LOAD) return {28, 26, 440, 428};
-    if (page == ASK) return {width / 2.f - 190, 160, 380, 150};
-    return {0, 0, 0, 0};
+static bool paged() { return page == OPTIONS || page == LOAD; } // these have a bar on top, a list, and a card that explains
+static int cells() { return page == OPTIONS ? 5 : 1; }
+static bool phone() {
+    int w = 1, h = 1;
+    SDL_GetWindowSize(window, &w, &h);
+    return touch && SDL_min(w, h) < 600;
 }
-static int fits() { return page == LOAD ? 6 : page == OPTIONS ? 10 : 20; }
+static Box page_box() {
+    float side = SDL_max(SDL_max(inset_left, inset_right) + 8, 20.f), w = SDL_min(width - 2 * side, 860.f);
+    return {(width - w) / 2, 14, w, (touch ? 466.f : 438.f) - 14};
+}
+static Box bar_box() { return {page_box().x, page_box().y, page_box().w, 46}; }
+static Box list_box() {
+    Box p = page_box();
+    return {p.x, p.y + 52, p.w * .6f - 3, p.h - 52};
+}
+static Box card_box() {
+    Box p = page_box();
+    return {p.x + p.w * .6f + 3, p.y + 52, p.w * .4f - 3, p.h - 52};
+}
+static Box cell_box(int i) {
+    Box b = bar_box();
+    float first = 86, w = SDL_min((b.w - first - 30) / 4, 180.f);
+    if (!i) return {b.x + 10, b.y + 4, first, b.h - 8};
+    return {b.x + first + 18 + (i - 1) * w, b.y + 4, w, b.h - 8};
+}
+static Box delete_box() {
+    Box c = card_box();
+    return {c.x + c.w / 2 - 62, c.y + c.h - 50, 124, 30};
+}
+static float row_h() { return page == LOAD ? 62 : phone() ? 42 : touch ? 34 : 28; }
+static float row_y(int i) { // in the list, before it is moved
+    float y = 12;
+    for (int k = 0; k <= i; k++) y += (rows[k].section ? k ? 34 : 26 : 0) + (k < i ? row_h() : 0);
+    return y;
+}
+static float most() { return rows.empty() ? 0 : SDL_max(0.f, row_y((int)rows.size() - 1) + row_h() + 14 - list_box().h); }
 static Box row_box(int i) {
-    i -= top;
     if (page == START || page == LEVEL) return {LEFT_X, (page == LEVEL ? 262.f : 236.f) + i * 36, 260, 34};
     if (page == ASK) return {width / 2.f - 130 + i * 140, 262, 120, 30};
-    if (page == LOAD) return {42, 78 + i * 58.f, 412, 54};
-    return {42, 88 + i * 28.f, 412, 26};
+    Box l = list_box();
+    return {l.x + 14, l.y + row_y(i) - scroll, l.w - 28, row_h() - 1};
 }
-static Box tab_box(int i) { return {42 + i * 103.f, 44, 103, 28}; }
-static Box back_box() { return {42, 418, 120, 24}; }
+static bool seen(int i) { // not above or below the list's edges
+    if (!paged()) return true;
+    Box b = row_box(i), l = list_box();
+    return b.y + b.h > l.y + 14 && b.y < l.y + l.h - 14;
+}
+static Box bar(int i) { // of a slider
+    Box b = row_box(i);
+    return {b.x + b.w * .53f, b.y + b.h / 2 - 2, b.w * .32f, 4};
+}
+static void in_sight() {
+    if (!paged() || rows.empty()) return;
+    float y = row_y(hot), h = list_box().h;
+    wish = SDL_clamp(wish, y + row_h() + 18 - h, y - (rows[hot].section ? 38 : 14));
+    wish = SDL_clamp(wish, 0.f, most());
+}
+static void open_page(int c) { // in the bar
+    cell = c;
+    if (c && c - 1 != tab) tab = c - 1, hot = 0, scroll = wish = 0, grab = -1;
+}
+static bool can_delete() { return page == LOAD && !slots.empty() && (titled || slots[hot].number != current); } // a game that is being played needs its place
+static void ask_delete() {
+    if (!can_delete()) return;
+    int n = slots[hot].number;
+    ask("Delete this saved game for good? \u201c" + slots[hot].place + "\u201d cannot be brought back.", [n] {
+        std::error_code e;
+        std::filesystem::remove_all(slot_dir(n), e);
+        find_slots(), hot = 0;
+    });
+}
 
 void menu_press(MenuKey k) {
     build();
     int n = (int)rows.size();
     if (page == ASK && (k == M_LEFT || k == M_RIGHT)) k = k == M_LEFT ? M_UP : M_DOWN;
+    if (k == M_BACK) return back();
+    if (k == M_DELETE) return ask_delete();
+    if ((k == M_NEXT || k == M_PREV) && page == OPTIONS) return open_page((tab + (k == M_NEXT ? 1 : 3)) % 4 + 1);
+    if (paged() && above) {
+        if (k == M_LEFT && cell > 0) open_page(cell - 1);
+        if (k == M_RIGHT && cell < cells() - 1) open_page(cell + 1);
+        if (k == M_OK && !cell) return back();
+        if (k == M_DOWN || k == M_UP || k == M_OK) above = false, hot = k == M_UP ? n - 1 : 0;
+        return in_sight();
+    }
+    if (paged() && ((k == M_UP && hot == 0) || (k == M_DOWN && hot == n - 1))) return above = true, cell = k == M_UP && page == OPTIONS ? tab + 1 : 0, void();
     if (k == M_UP) hot = hot > 0 ? hot - 1 : n - 1;
     if (k == M_DOWN) hot = hot < n - 1 ? hot + 1 : 0;
-    if ((k == M_NEXT || k == M_PREV) && page == OPTIONS) tab = (tab + (k == M_NEXT ? 1 : 3)) % 4, hot = top = 0;
     if ((k == M_LEFT || k == M_RIGHT) && n && rows[hot].turn) rows[hot].turn(k == M_RIGHT ? 1 : -1);
     if (k == M_OK && n && rows[hot].act) rows[hot].act();
-    if (k == M_BACK) back();
-    if (hot < top) top = hot;
-    if (hot >= top + fits()) top = hot - fits() + 1;
-}
-static Box bar(int i) {
-    Box b = row_box(i);
-    return {b.x + 196, b.y + 8, 140, 10};
+    in_sight();
 }
 void menu_pointer(float x, float y) {
     bool moved = fabsf(x - mouse_x) + fabsf(y - mouse_y) > .5f;
@@ -457,25 +534,37 @@ void menu_pointer(float x, float y) {
     if (!moved || page == NONE) return;
     build();
     if (dragging) return void(rows[hot].drag && (rows[hot].drag((x - bar(hot).x) / bar(hot).w), 0));
-    for (int i = top; i < (int)rows.size() && i < top + fits(); i++)
-        if (row_box(i).in(x, y)) hot = i;
+    for (int i = 0; i < (int)rows.size(); i++)
+        if (row_box(i).in(x, y) && seen(i)) hot = i, above = false;
+}
+bool menu_slides() { // the pointer is on a slider
+    if (!paged()) return false;
+    build();
+    Box b = bar(hot);
+    return !above && rows[hot].drag && row_box(hot).in(mouse_x, mouse_y) && mouse_x > b.x - 14;
 }
 void menu_click(bool down) {
     if (!down) return void(dragging = false);
     build();
-    if (page == OPTIONS)
-        for (int i = 0; i < 4; i++)
-            if (tab_box(i).in(mouse_x, mouse_y)) return void((tab = i, hot = top = 0));
-    if ((page == OPTIONS || page == LOAD || page == LEVEL) && back_box().in(mouse_x, mouse_y)) return back();
-    for (int i = top; i < (int)rows.size() && i < top + fits(); i++) {
-        if (!row_box(i).in(mouse_x, mouse_y)) continue;
-        hot = i;
-        if (rows[i].drag) dragging = true, rows[i].drag((mouse_x - bar(i).x) / bar(i).w);
+    if (paged()) {
+        for (int i = 0; i < cells(); i++)
+            if (cell_box(i).in(mouse_x, mouse_y)) return i ? open_page(i), void(above = false) : back();
+        if (can_delete() && delete_box().in(mouse_x, mouse_y)) return ask_delete();
+    }
+    for (int i = 0; i < (int)rows.size(); i++) {
+        if (!row_box(i).in(mouse_x, mouse_y) || !seen(i)) continue;
+        hot = i, above = false;
+        if (rows[i].drag && mouse_x > bar(i).x - 14) dragging = true, rows[i].drag((mouse_x - bar(i).x) / bar(i).w);
         else if (rows[i].act) rows[i].act();
         return;
     }
 }
-void menu_wheel(float up) { top = SDL_clamp(top - (up > 0 ? 1 : -1), 0, SDL_max(0, (int)rows.size() - fits())); }
+void menu_scroll(float by) { // a finger moves the list itself
+    if (paged()) build(), scroll = wish = SDL_clamp(wish + by, 0.f, most());
+}
+void menu_wheel(float up) {
+    if (paged()) build(), wish = SDL_clamp(wish - up * 40, 0.f, most());
+}
 
 // --- drawing ---
 static const Color GOLD = 0xffe9a8ff, DEEP = 0xe0962aff, PALE = 0xe9e4d8ff, QUIET = 0xa9b0d0ff;
@@ -495,12 +584,22 @@ static void draw_logo(float x, float y, float h, float alpha) {
     ui_picture(a, x, y, h, h, c), ui_picture(b, x + h, y, h, h, c);
     ui_add(false);
 }
-static void draw_slider(const Row &r, int i) {
+static const Picture &soft_line() { // a point high, bright in the middle, gone at both ends
+    static Picture p;
+    if (!p.id) {
+        u32 px[64];
+        for (int i = 0; i < 64; i++) px[i] = 0xffffff | (u32)(255 * SDL_min(1.f, SDL_min(i, 63 - i) / 14.f)) << 24;
+        p = make_picture(px, 64, 1, true);
+    }
+    return p;
+}
+static void draw_slider(const Row &r, int i, bool h) {
     Box b = bar(i);
-    ui_rect(b.x - 1.5f, b.y - 1.5f, b.w + 3, b.h + 3, 0xf0c060ff, 0x7a4a12ff);
-    ui_rect(b.x, b.y, b.w, b.h, 0x0c0f2cff, 0x1a2050ff);
-    ui_rect(b.x, b.y, b.w * r.slider, b.h, 0x8fe07aff, 0x2f8a2cff);
-    ui_rect(b.x + b.w * r.slider - 2.5f, b.y - 3, 5, b.h + 6, 0xffe9a8ff, 0xc07a1cff);
+    float at = b.x + b.w * r.slider, k = h ? 7.5f : 6;
+    ui_rect(b.x - 1, b.y - 1, b.w + 2, b.h + 2, 0x05071acc);
+    ui_rect(b.x, b.y, b.w, b.h, 0x2a3266ff, 0x3a4488ff);
+    ui_rect(b.x, b.y, b.w * r.slider, b.h, 0xffe08aff, 0xc8811eff);
+    ui_picture(our_picture("stick-knob.png"), at - k, b.y + b.h / 2 - k, 2 * k, 2 * k);
 }
 static bool loading; // the game shows its loading screen
 static void arrow(float x, float y, float size) { // the game's golden arrow, its middle at x, y
@@ -540,6 +639,127 @@ static void draw_skip() { // the last picture goes dark, the next one opens; the
     static const char *glass[] = {"HP2_Menu.Icons.FF1", "HP2_Menu.Icons.FF2", "HP2_Menu.Icons.FF3"};
     if (t > .8f) ui_picture(picture(glass[(int)(seconds() * 5) % 3]), width / 2.f - 48, 240 - 48, 96, 96);
 }
+// --- a page: the bar with the pages' names, the list, the card, and which key does what ---
+static std::string spaced(const char *t) { // a heading's letters stand apart
+    std::string o;
+    for (; *t; t++) o += (char)toupper(*t), o += "\u200a";
+    return o;
+}
+static void draw_bar(float in) {
+    Box b = bar_box();
+    ui_frame(b.x, b.y, b.w, b.h, in, true);
+    for (int i = 0; i < cells(); i++) {
+        Box c = cell_box(i);
+        bool on = i && i - 1 == tab, lit = above && cell == i, over = c.in(mouse_x, mouse_y) && !touch;
+        if (lit) ui_picture(soft_line(), c.x, c.y + 3, c.w, c.h - 6, 0x6a80e890);
+        if (on) ui_picture(soft_line(), c.x + 6, c.y + c.h - 7, c.w - 12, 2, GOLD);
+        ui_text(i ? tabs[i - 1] : "\u2039 Back", 18, c.x + c.w / 2, c.y + 25, CENTER, on || lit ? GOLD : over ? 0xffffffff : i ? QUIET : PALE, on || lit ? DEEP : 0, on || lit ? BOLD : BOOK);
+    }
+    Box c = cell_box(0);
+    ui_rect(c.x + c.w + 3, c.y + 7, 1, c.h - 14, 0xe0a04070);
+    if (page == LOAD) ui_text("Load Game", 19, c.x + c.w + 22, c.y + 25, LEFT, GOLD, DEEP, BOLD);
+}
+static void draw_list(float in) {
+    Box l = list_box();
+    ui_frame(l.x, l.y, l.w, l.h, .97f * in);
+    ui_clip(l.x, l.y + 13, l.w, l.h - 26);
+    for (int i = 0; i < (int)rows.size(); i++) {
+        const Row &r = rows[i];
+        Box b = row_box(i);
+        bool h = i == hot && !above;
+        float y = b.y + b.h / 2;
+        if (r.section) {
+            float w = ui_text(spaced(r.section), 11, b.x + 4, b.y - 9, LEFT, 0xe2b566ff);
+            ui_rect(b.x + w + 12, b.y - 13, b.w - w - 16, 1, 0xe0a04058);
+        }
+        if (!seen(i)) continue;
+        if (h) {
+            ui_picture(soft_line(), b.x, b.y, b.w, b.h, 0x5468d078);
+            ui_picture(soft_line(), b.x, b.y, b.w, 1, 0xf0c060b0), ui_picture(soft_line(), b.x, b.y + b.h - 1, b.w, 1, 0xf0c060b0);
+        }
+        if (page == LOAD && !slots.empty()) {
+            Slot &s = slots[i];
+            float pw = 92, ph = pw * SH / SW;
+            ui_rect(b.x + 24, y - ph / 2 - 1, pw + 2, ph + 2, 0xc08a30ff, 0x7a4a12ff);
+            if (s.shot.id) ui_picture(s.shot, b.x + 25, y - ph / 2, pw, ph);
+            ui_text(r.label, 17, b.x + pw + 40, y - 3, LEFT, h ? GOLD : PALE, h ? DEEP : 0, h ? BOLD : BOOK);
+            ui_text(r.value, 13, b.x + pw + 40, y + 16, LEFT, QUIET);
+            if (h) arrow(b.x + 10, y, 16);
+            continue;
+        }
+        if (h) arrow(b.x + 10, y, 16);
+        ui_text(r.label, 16, b.x + 24, y + 5, LEFT, h ? GOLD : PALE, h ? DEEP : 0);
+        if (r.slider >= 0) draw_slider(r, i, h), ui_text(r.value, 14, b.x + b.w - 6, y + 5, RIGHT, h ? 0xffffffff : QUIET);
+        else {
+            float mid = b.x + b.w * .755f;
+            if (r.turn && h) ui_text("\u2039", 18, mid - b.w * .19f, y + 5, CENTER, GOLD), ui_text("\u203a", 18, mid + b.w * .19f, y + 5, CENTER, GOLD);
+            ui_text(r.value, 15, mid, y + 5, CENTER, h ? 0xffffffff : QUIET);
+        }
+    }
+    ui_clip();
+    if (float m = most(); m > 0) { // how much there is, and where this is
+        float h = l.h - 34, k = h * l.h / (l.h + m);
+        ui_rect(l.x + l.w - 16, l.y + 17, 2, h, 0x8a94c840), ui_rect(l.x + l.w - 16, l.y + 17 + (h - k) * scroll / m, 2, k, 0xf0c060d0);
+    }
+}
+static void draw_card(float in) { // what the setting does, and the world as it looks with it, at this moment
+    Box c = card_box();
+    ui_frame(c.x, c.y, c.w, c.h, .97f * in);
+    bool games = page == LOAD && !slots.empty();
+    float w = c.w - 40, h = games ? w * SH / SW : SDL_min(w * 480 / width, 176.f), x = c.x + 20, y = c.y + 20, mid = c.x + c.w / 2;
+    if (!games) w = SDL_min(w, h * width / 480), x = mid - w / 2;
+    ui_rect(x - 2, y - 2, w + 4, h + 4, 0xf0c060ff, 0x7a4a12ff);
+    if (!games) ui_world(x, y, w, h);
+    else if (slots[hot].shot.id) ui_picture(slots[hot].shot, x, y, w, h);
+    std::string where = games ? slots[hot].place : place_name(text(obj(player(), "Level"), "LevelEnterText")), title, words;
+    if (titled && !games) where = "Hogwarts";
+    ui_rect(x, y + h - 26, w, 26, 0x02031400, 0x020314d8);
+    if (!games) ui_text(where, 12, x + 8, y + h - 7, LEFT, PALE, 0, ITALIC);
+    if (above) {
+        static const char *about[] = {"What you see, and how much of it.", "What you hear.", "Your hands and Harry's.", "How the year goes."};
+        title = cell ? tabs[tab] : "Back", words = cell ? about[tab] : titled ? "To the start menu." : "To the game.";
+    } else if (games) {
+        char b[64];
+        strftime(b, 64, "%A, %e %B %Y, %H:%M", localtime(&slots[hot].when));
+        title = slots[hot].place, words = b;
+    } else title = rows[hot].label, words = rows[hot].help;
+    y += h + 30;
+    for (auto &l : wrap(title, 19, c.w - 36, BOLD)) ui_text(l, 19, mid, y, CENTER, GOLD, DEEP, BOLD), y += 22;
+    ui_picture(soft_line(), mid - 60, y - 14, 120, 1, 0xe0a040a0);
+    y += 6;
+    for (auto &l : wrap(words, 14, c.w - 44)) ui_text(l, 14, mid, y, CENTER, PALE), y += 18;
+    if (!above && !games) {
+        y += 10;
+        for (auto &v : rows[hot].all) {
+            bool is = v == rows[hot].value;
+            float t = ui_text(v, 14, mid, y, CENTER, is ? GOLD : 0x8b93b8ff, is ? DEEP : 0, is ? BOLD : BOOK);
+            if (is) arrow(mid - t / 2 - 14, y - 5, 13);
+            y += 19;
+        }
+    }
+    if (can_delete() && !above) {
+        Box d = delete_box();
+        bool over = d.in(mouse_x, mouse_y) && !touch;
+        ui_rect(d.x, d.y, d.w, d.h, 0xe0a040ff, 0x7a4a12ff), ui_rect(d.x + 1, d.y + 1, d.w - 2, d.h - 2, over ? 0x343e7cff : 0x1a2050ff);
+        ui_text("Delete", 15, d.x + d.w / 2, d.y + 20, CENTER, over ? GOLD : PALE);
+    }
+}
+static void draw_hints() {
+    float x = page_box().x + 4, y = 462;
+    auto hint = [&](const char *key, const char *does) {
+        float w = SDL_max(text_width(key, 12) + 12, 20.f);
+        ui_rect(x, y - 14, w, 19, 0xc99a48ff), ui_rect(x + 1, y - 13, w - 2, 17, 0x0b0e2cff);
+        ui_text(key, 12, x + w / 2, y, CENTER, 0xffe2a0ff);
+        x += w + 7, x += ui_text(does, 13, x, y, LEFT, 0xc3c8e0ff) + 20;
+    };
+    bool pad = pad_used();
+    if (above) hint(pad ? "A" : "Enter", cell ? "Open" : "Back");
+    else if (page == LOAD) hint(pad ? "A" : "Enter", slots.empty() ? "Back" : "Load");
+    else if (rows[hot].act || rows[hot].turn) hint(rows[hot].act ? pad ? "A" : "Enter" : "\u2039  \u203a", "Change");
+    if (can_delete()) hint(pad ? "Y" : "Del", "Delete");
+    if (page == OPTIONS) hint(pad ? "LB RB" : "Q  E", "Pages");
+    hint(pad ? "B" : "Esc", "Back");
+}
 void menu_draw() {
     bool shown = loading;
     loading = false;
@@ -556,7 +776,7 @@ void menu_draw() {
     build();
     float t = seconds() - opened, in = SDL_min(1.f, t * 5);
     ui_begin();
-    if (page == LOAD || page == OPTIONS) glide = 0;
+    if (paged()) glide = 0;
     if (page == START || page == LEVEL) {
         shade_left();
         draw_logo(26, 4, 200, in);
@@ -571,53 +791,23 @@ void menu_draw() {
         glide += (b.y + 17 - glide) * (fabsf(glide - b.y) > 200 ? 1 : .25f); // it flies from row to row
         butterfly(b.x - 21, glide, 32, spin());
         ui_text(rows[hot].help, 13, LEFT_X, 456, LEFT, QUIET, 0, ITALIC);
-    } else {
-        if (page == ASK) ui_blur(.85f * in);
-        Box p = panel();
+    } else if (page == ASK) {
+        ui_blur(.85f * in);
+        Box p = {width / 2.f - 190, 160, 380, 150};
         ui_frame(p.x, p.y, p.w, p.h, .96f * in);
-        if (page == ASK) {
-            float y = p.y + 44;
-            for (auto &l : wrap(question, 17, p.w - 60)) ui_text(l, 17, width / 2.f, y, CENTER, PALE), y += 22;
-        }
-        if (page == LOAD) ui_text("Load Game", 21, 48, 66, LEFT, GOLD, DEEP, BOLD);
-        if (page == OPTIONS)
-            for (int i = 0; i < 4; i++) {
-                Box b = tab_box(i);
-                bool on = i == tab, over = b.in(mouse_x, mouse_y);
-                if (on) ui_rect(b.x + 4, b.y + b.h, b.w - 8, 2, DEEP);
-                ui_text(tabs[i], 18, b.x + b.w / 2, b.y + 20, CENTER, on ? GOLD : over ? PALE : QUIET, on ? DEEP : 0, on ? BOLD : BOOK);
-            }
-        for (int i = top; i < (int)rows.size() && i < top + fits(); i++) {
+        float y = p.y + 44;
+        for (auto &l : wrap(question, 17, p.w - 60)) ui_text(l, 17, width / 2.f, y, CENTER, PALE), y += 22;
+        for (int i = 0; i < 2; i++) {
             Box b = row_box(i);
-            const Row &r = rows[i];
             bool h = i == hot;
-            if (h && page != ASK) ui_rect(b.x, b.y, b.w, b.h, 0x4a5cc060, 0x2c388840);
-            if (page == ASK) {
-                ui_text(r.label, h ? 21 : 19, b.x + b.w / 2, b.y + 21, CENTER, h ? GOLD : PALE, h ? DEEP : 0, BOLD);
-                if (h) arrow(b.x + b.w / 2 - text_width(r.label, 21, BOLD) / 2 - 18, b.y + 15, 20);
-                continue;
-            }
-            if (page == LOAD) {
-                float k = 0;
-                for (Slot &s : slots)
-                    if (&s - slots.data() == i && s.shot.id) ui_rect(b.x + 3, b.y + 3, 86, 48, 0xc08a30ff, 0x7a4a12ff), ui_picture(s.shot, b.x + 4, b.y + 4, 84, 46), k = 94;
-                ui_text(r.label, 17, b.x + k + 6, b.y + 24, LEFT, h ? GOLD : PALE, h ? DEEP : 0, h ? BOLD : BOOK);
-                ui_text(r.value, 13, b.x + k + 6, b.y + 42, LEFT, QUIET);
-                if (h) arrow(b.x + b.w - 20, b.y + 27, 22);
-                continue;
-            }
-            if (h) arrow(b.x + 10, b.y + 13, 16);
-            ui_text(r.label, 16, b.x + 22, b.y + 18, LEFT, h ? GOLD : PALE, h ? DEEP : 0);
-            if (r.slider >= 0) draw_slider(r, i);
-            else if (r.turn && h) ui_text("\u2039", 16, b.x + 186, b.y + 18, LEFT, GOLD), ui_text("\u203a", 16, b.x + b.w - 8, b.y + 18, RIGHT, GOLD);
-            ui_text(r.value, 15, b.x + b.w - (r.slider >= 0 ? 10 : 22), b.y + 18, RIGHT, h ? 0xffffffff : QUIET);
+            ui_text(rows[i].label, h ? 21 : 19, b.x + b.w / 2, b.y + 21, CENTER, h ? GOLD : PALE, h ? DEEP : 0, BOLD);
+            if (h) arrow(b.x + b.w / 2 - text_width(rows[i].label, 21, BOLD) / 2 - 18, b.y + 15, 20);
         }
-        if (page != ASK && hot < (int)rows.size()) {
-            bool over = back_box().in(mouse_x, mouse_y);
-            ui_text("\u2039 Back", 16, 48, 434, LEFT, over ? GOLD : PALE, over ? DEEP : 0, BOLD);
-            ui_text(rows[hot].help, 13, 452, 434, RIGHT, QUIET, 0, ITALIC);
-        }
-        if (top + fits() < (int)rows.size()) ui_text("more", 11, 248, 408, CENTER, QUIET, 0, ITALIC);
+    } else {
+        scroll += (wish - scroll) * SDL_min(1.f, step_seconds * 16);
+        ui_blur(.9f * in), ui_rect(0, 0, width, 480, 0x04061c00 | (u32)(120 * in));
+        draw_bar(in), draw_list(in), draw_card(in);
+        if (!touch) draw_hints();
     }
     draw_pointer();
     ui_end();

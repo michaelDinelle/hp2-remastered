@@ -1,3 +1,4 @@
+#include "menu.h"
 #include "ui.h"
 #include "script.h"
 #include "video.h"
@@ -197,7 +198,31 @@ void ui_show(unsigned to, int x, int y, int w, int h, int all_w, int all_h, floa
     quad(canvas_color, 0, 0, width, 480, 0, 1, 1, 0, ~0u, ~0u);
     ui_end();
 }
+void ui_clip(float x, float y, float w, float h) {
+    if (w <= 0) return glDisable(GL_SCISSOR_TEST);
+    float k = onto.h / 480.f;
+    glEnable(GL_SCISSOR_TEST), glScissor(onto.x + (int)(x * k), onto.y + (int)((480 - y - h) * k), (int)(w * k), (int)(h * k));
+}
+static GLuint small_fbo, small_world;
+static void keep_world() { // before anything is drawn over it
+    int w = SDL_max(1, SDL_min(canvas_w, 960)), h = SDL_max(1, w * canvas_h / canvas_w);
+    static int sw, sh;
+    if (!small_fbo) glGenFramebuffers(1, &small_fbo), glGenTextures(1, &small_world);
+    if (sw != w || sh != h) {
+        glBindTexture(GL_TEXTURE_2D, small_world), glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, sw = w, sh = h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        for (GLenum e : {GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER}) glTexParameteri(GL_TEXTURE_2D, e, e == GL_TEXTURE_MIN_FILTER ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
+        glBindFramebuffer(GL_FRAMEBUFFER, small_fbo), glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, small_world, 0);
+    }
+    glDisable(GL_BLEND), glViewport(0, 0, w, h), glBindFramebuffer(GL_FRAMEBUFFER, small_fbo);
+    float bright = settings.bright;
+    glUniform1i(u_mode, 2), glUniform2f(glGetUniformLocation(program, "dir"), powf(2, (.5f - bright) * 1.6f), 0);
+    quad(canvas_color, 0, 0, width, 480, 0, 1, 1, 0, ~0u, ~0u);
+    glBindTexture(GL_TEXTURE_2D, small_world), glGenerateMipmap(GL_TEXTURE_2D);
+    ui_begin();
+}
+void ui_world(float x, float y, float w, float h) { quad(small_world, x, y, w, h, 0, 1, 1, 0, ~0u, ~0u); }
 void ui_blur(float k) {
+    keep_world();
     if (k <= 0) return;
     int w = canvas_w / 4, h = canvas_h / 4;
     static int bw, bh;

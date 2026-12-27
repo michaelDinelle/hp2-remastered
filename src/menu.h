@@ -1,7 +1,7 @@
 // Our own menus: the start of the game, loading, options.
 #pragma once
 #include "rt.h"
-enum MenuKey { M_UP, M_DOWN, M_LEFT, M_RIGHT, M_OK, M_BACK, M_NEXT, M_PREV };
+enum MenuKey { M_UP, M_DOWN, M_LEFT, M_RIGHT, M_OK, M_BACK, M_NEXT, M_PREV, M_DELETE };
 void init_menu();
 bool menu_open();
 void menu_press(MenuKey k);
@@ -9,6 +9,8 @@ bool menu_grab(int vk);                 // while a key is being chosen for an ac
 void menu_pointer(float x, float y);    // in the units of ui.h
 void menu_click(bool down);
 void menu_wheel(float up);
+void menu_scroll(float by);             // a finger moves the list
+bool menu_slides();                     // the pointer is on a slider
 void menu_draw();                       // once per picture, after the game's own drawing
 void open_start();                      // the title
 void open_options();

@@ -25,6 +25,8 @@ float ui_text(const std::string &s, float size, float x, float y, int align = LE
 float text_width(const std::string &s, float size, int style = BOOK);
 std::vector<std::string> wrap(const std::string &s, float size, float w, int style = BOOK);
 void ui_frame(float x, float y, float w, float h, float alpha = 1, bool blue = false); // the game's gold wood with night sky, or blue paper, inside
+void ui_clip(float x = 0, float y = 0, float w = 0, float h = 0); // only inside this; nothing: everywhere again
+void ui_world(float x, float y, float w, float h);               // the game itself, small, as it looks now
 void ui_blur(float amount);                   // the game's picture behind everything goes soft and dark
 
 // letters.mm
