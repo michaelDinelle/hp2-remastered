@@ -21,4 +21,8 @@ extern bool in_corner;
 extern float inset_left, inset_right;
 bool film_borders();    // the game has its borders for scenes in the picture
 bool game_menu_open(); // the game's own book of menus
+bool shopping();       // someone offers something: yes or no
+bool flying();         // on a broom or in the car
+bool dueling();
+bool learning();       // a spell lesson: arrows follow the shape
 extern float lens;

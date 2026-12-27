@@ -59,7 +59,7 @@ static void let_go(const Finger &f) {
     if (f.role == STICK) held = false, knob_x = knob_y = 0, walk(0, 0);
     if (f.role >= 0 && b[f.role].down) press(f.role, false);
 }
-static bool in_menu() { return menu_open() || game_menu_open(); }
+static bool in_menu() { return menu_open() || game_menu_open() || shopping(); }
 static bool on_skip(float x, float y) { return scene_on() && SDL_GetTicks() < skip_until && x > skip.x - 14 && y < skip.y + skip.h + 16; }
 void touch_event(const SDL_Event &e) {
     int ww = 1, wh = 1;
@@ -82,8 +82,12 @@ void touch_event(const SDL_Event &e) {
             else skip_until = now + 3500;
         } else {
             float best = 1.25f;
-            for (int k = 0; k < BUTTONS; k++)
-                if (float d = hypotf(x - b[k].x, y - b[k].y) / b[k].r; d < best && !taken(k)) best = d, role = k;
+            if (dueling() && x < inset_left + 74 && y > 170 && y < 376) { // the three spells on the left
+                int v = '1' + (int)((y - 170) / 68.7f);
+                play_key(v, true), play_key(v, false), role = IDLE;
+            }
+            for (int k = 0; k < BUTTONS && role != IDLE; k++)
+                if (float d = b[k].r > 0 ? hypotf(x - b[k].x, y - b[k].y) / b[k].r : 9; d < best && !taken(k)) best = d, role = k;
             if (role == LOOK && x < stick_x + 1.7f * stick_r && y > stick_y - 1.7f * stick_r && !taken(STICK)) role = STICK, held = true;
         }
         fingers.push_back({e.tfinger.fingerID, role, x, y, x, y, now, false});
@@ -136,11 +140,15 @@ static void place() { // clear of notches, round corners and the home bar
     float u = SDL_min(inch * .58f, .78f), L = SDL_max(s.x * k, 8.f), R = SDL_min((s.x + s.w) * k, width - 8.f), T = SDL_max(s.y * k, 8.f), B = SDL_min((s.y + s.h) * k, 472.f);
     inset_left = SDL_max(s.x * k, 0.f), inset_right = SDL_max(width - (s.x + s.w) * k, 0.f);
     auto put = [&](int i, float x, float y, float rad) { b[i].x = x, b[i].y = y, b[i].r = rad * u; };
+    bool broom = flying(), duel = dueling();
+    if (broom) B -= 84; // the two bars of the match are below
+    if (duel) L += 118;
     put(B_CAST, R - 62 * u, B - 62 * u, 54);
     put(B_JUMP, R - 172 * u, B - 46 * u, 42);
     put(B_POTION, R - 46 * u, B - 172 * u, 33);
     put(B_MENU, R - 34 * u, T + 34 * u, 29);
     put(B_MAP, R - 106 * u, T + 34 * u, 29);
+    for (int i : {B_JUMP, B_POTION, B_MAP}) b[i].r *= !broom && !(duel && i != B_MAP);
     stick_r = 72 * u, stick_x = L + 112 * u, stick_y = B - 98 * u;
     skip = {R - 100, T + 4, 96, 30}; // above: words are below
 }
@@ -159,7 +167,8 @@ void touch_draw() {
     ui_picture(our_picture("stick-ring.png"), stick_x - r, stick_y - r, 2 * r, 2 * r, held ? 0xffffffe0 : 0xffffff90);
     ui_picture(our_picture("stick-knob.png"), stick_x + knob_x - n, stick_y + knob_y - n, 2 * n, 2 * n, held ? 0xffffffff : 0xffffffb0);
     for (const Button &k : b) {
-        const Picture &p = picture(k.picture);
+        if (k.r <= 0) continue;
+        const Picture &p = picture(flying() && &k == &b[B_CAST] ? "HP2_Menu.Icons.HP2MenuQuidditch" : k.picture);
         float s = k.r * (k.down ? .93f : 1);
         Color c = k.down ? 0xffffffff : 0xffffffc8;
         ui_picture(our_picture("medallion.png"), k.x - s, k.y - s, 2 * s, 2 * s, c);

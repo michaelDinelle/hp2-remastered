@@ -96,6 +96,7 @@ void init_wide() {
         k.go();
         if (k.result) F32(k.result) *= 640.f / width;
     };
+    hook("GetHudScaleFactor", "Canvas", by_height);
     hook("GetScaleFactor", "HudItemManager", by_height);
     hook("GetScaleFactor", "StatusGroup", by_height);
     for (auto [f, c] : {std::pair{"RenderHudItemManager", "StatusManager"}, {"RenderHudItemManager", "MagicStrengthManager"}, {"RenderHudItemManager", "ChallengeScoreManager"}, {"RenderHudItemManager", "CountdownTimerManager"}})

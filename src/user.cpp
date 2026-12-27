@@ -174,6 +174,10 @@ static bool to_menu(int v, bool on) {
     return true;
 }
 bool game_menu_open() { return flag(book(), "bIsOpen"); }
+bool shopping() { return flag(console(), "bVendorBar"); }
+bool flying() { return is_a(player(), "BroomHarry"); }
+bool dueling() { return player() && flag(player(), "bInDuelingMode"); }
+bool learning() { return obj(obj(player(), "myHUD"), "managerSpellLesson"); }
 static void button(int which, bool on);
 static void move(double x, double y);
 static std::deque<std::pair<u64, int>> soon; // things to let go of in a moment
@@ -217,8 +221,27 @@ static bool in_book(int v, bool on) {
     }
     return false;
 }
+static void answer(bool yes) { // to someone who sells: their two buttons, as the game lays them out
+    static u32 bar;
+    each_object([&](u32 o) { if (is_a(o, "VendorManager") && obj(o, "Vendor")) bar = o; });
+    u32 result = bar ? run(bar, "GetVendorBarX", {{"Canvas", obj(bar, "VendorCanvas")}}) : 0;
+    float x, k = 1; // everything there grows with the height: 480 lines
+    memcpy(&x, &result, 4);
+    move(x + (246 + 46) * k, 20 + (yes ? 32 : 66) * k);
+    press_for_a_moment(0);
+}
 static void key(int v, bool on) {
     if (!v || ((to_menu(v, on) || in_book(v, on)) && !down[v])) return;
+    static int sent[256];
+    if (on) {
+        sent[v] = v;
+        static const int as_arrows[][2] = {{'W', 38}, {'S', 40}, {'A', 37}, {'D', 39}}; // where the game knows only those
+        if (flying() || learning())
+            for (auto &a : as_arrows)
+                if (v == a[0]) sent[v] = a[1];
+        if (shopping() && (v == 13 || v == 27)) return answer(v == 13);
+    }
+    if (sent[v]) v = sent[v];
     bool was = down[v];
     down[v] = on;
     if (on || was) post(focus, on ? WM_KEYDOWN : WM_KEYUP, v, on ? 1 | (was ? 1u << 30 : 0) : 0xc0000001);
@@ -287,9 +310,26 @@ static void script() {
         else if (!strcmp(c, "where")) {
             u32 p = var(player(), "Location"), r = var(player(), "Rotation");
             u32 cam = obj(player(), "Cam"), now = cam ? var(cam, "rCurrRotation") : r, to = cam ? var(cam, "rDestRotation") : r;
-            logf_("%u ms harry at %.1f %.1f %.1f turned %d %d; camera %d %d, wants %d %d\n", ticks(), F32(p), F32(p + 4), F32(p + 8), M32(r), (s16)M32(r + 4), M32(now), M32(now + 4), M32(to), M32(to + 4));
+            logf_("%u ms harry at %.1f %.1f %.1f turned %d %d; camera %d %d, wants %d %d; %s %s, body %s, scale %.2f\n", ticks(), F32(p), F32(p + 4), F32(p + 8), M32(r), (s16)M32(r + 4), M32(now), M32(now + 4), M32(to), M32(to + 4), name_of(class_of(player())).c_str(), name_of(player()).c_str(), name_of(obj(player(), "Mesh")).c_str(), real(player(), "DrawScale"));
         }
-        else if (!strcmp(c, "list")) each_object([&](u32 o) { if (is_a(o, a)) logf_("%s %s\n", name_of(class_of(o)).c_str(), name_of(o).c_str()); });
+        else if (!strcmp(c, "list")) each_object([&](u32 o) { if (!is_a(o, a)) return;
+            u32 p = var(o, "Location");
+            logf_("%s %s at %.0f %.0f %.0f sells %d\n", name_of(class_of(o)).c_str(), name_of(o).c_str(), p ? F32(p) : 0, p ? F32(p + 4) : 0, p ? F32(p + 8) : 0, var(o, "CharacterSells") ? M8(var(o, "CharacterSells")) : 0);
+        });
+        else if (!strcmp(c, "chapter")) { // chapter GSTATE070 Grounds_hub.unr: go there as the story does
+            char st[32] = {}, map[64] = {};
+            sscanf(a, "%31s %63s", st, map);
+            run(player(), "SetGameState", {{"strNewGameState", 0, st}});
+            run(player(), "LoadLevel", {{"LevelName", 0, map}});
+        } else if (!strcmp(c, "go")) { // Harry to X Y Z, looking to YAW
+            float p[3] = {};
+            int yaw = 0;
+            sscanf(a, "%f %f %f %d", p, p + 1, p + 2, &yaw);
+            u32 h = player(), to = export_addr("Engine", "?FarMoveActor@ULevel@@UAEHPAVAActor@@VFVector@@HH@Z");
+            guest_call(to, {h, *(u32 *)p, *(u32 *)(p + 1), *(u32 *)(p + 2), 0, 1}, M32(var(h, "XLevel")));
+            M32(var(h, "Rotation") + 4) = yaw;
+            if (u32 cam = obj(h, "Cam")) M32(var(cam, "rDestRotation") + 4) = yaw;
+        }
         else if (!strcmp(c, "fonts")) each_object([&](u32 o) {
             if (!is_a(o, "Font")) return;
             logf_("%s:", name_of(o).c_str());
@@ -326,7 +366,7 @@ bool scene_on() { // a scene has the camera, and the player has none of Harry
 // A controller plays the keys and the mouse.
 static SDL_Gamepad *pad;
 static void pad_button(int b, bool on) {
-    bool menu = menu_open() || game_menu_open();
+    bool menu = menu_open() || game_menu_open() || shopping();
     switch (b) {
     case SDL_GAMEPAD_BUTTON_DPAD_UP: return key(38, on);
     case SDL_GAMEPAD_BUTTON_DPAD_DOWN: return key(40, on);
@@ -360,7 +400,7 @@ static void pad_sticks() {
 static void mouse_mode() { // the pointer belongs to Harry's eyes while he walks, and to the player in every menu
     static int was = -1;
     if (hidden || !window) return;
-    int want = menu_open() ? 0 : game_menu_open() ? 1 : capture ? 2 : 0;
+    int want = menu_open() ? 0 : game_menu_open() || shopping() ? 1 : capture ? 2 : 0;
     if (want == was) return;
     was = want;
     SDL_SetWindowRelativeMouseMode(window, want == 2);
