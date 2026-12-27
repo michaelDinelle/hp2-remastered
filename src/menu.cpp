@@ -666,6 +666,10 @@ void init_menu() {
         open_options();
         inside = false;
     });
+    hook("ProcessTrigger", "NewMusicTrigger", [](Call &k) { // the castle under the start menu has music of its own: one piece at a time
+        if (titled) set_flag(k.self, "Triggered", true), set_flag(k.self, "FadeOutAllSongs", false);
+        k.go();
+    });
     hook("ExitFromGame", "FEBook", [](Call &k) {
         k.go();
         to_title();

@@ -1,6 +1,7 @@
 // OpenAL32.dll and vorbisfile.dll: the few functions the engine uses, mixed here and played through SDL.
 #include "rt.h"
 #include "video.h"
+#include <fcntl.h>
 #include <map>
 #include <mutex>
 #include <vorbis/vorbisfile.h>
@@ -236,11 +237,17 @@ void init_sound() {
     CDECL("ov_open", (u32 file, u32 vf, u32 start, u32 bytes) -> s32 {
         FILE *f = host_file(file);
         auto *t = new OggVorbis_File;
+        if (static bool tell = getenv("COS_MUSIC"); tell && f) { // which pieces play, and when
+            char path[1024] = "";
+            fcntl(fileno(f), F_GETPATH, path);
+            logf_("music %u ms: starts %s\n", ticks(), strrchr(path, '/') + 1);
+        }
         if (int e = f ? ov_open_callbacks(f, t, start ? S(start) : nullptr, bytes, OV_CALLBACKS_NOCLOSE) : OV_EREAD) return delete t, e;
         tunes[vf] = t;
         return 0;
     });
     CDECL("ov_clear", (u32 vf) -> s32 {
+        if (static bool tell = getenv("COS_MUSIC"); tell && tunes.count(vf)) logf_("music %u ms: one ends\n", ticks());
         if (auto i = tunes.find(vf); i != tunes.end()) ov_clear(i->second), delete i->second, tunes.erase(i);
         return 0;
     });
