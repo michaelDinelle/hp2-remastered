@@ -309,8 +309,8 @@ int main(int argc, char **argv) {
     static Ctx c;
     gil_lock();
     setup_thread(c);
-    std::string line;
-    for (int i = 2; i < argc; i++) line += (i > 2 ? " " : "") + std::string(argv[i]);
+    std::string line = "Game.exe"; // the engine leaves out the first word
+    for (int i = 2; i < argc; i++) line += " " + std::string(argv[i]);
     launch(line);
     quit(0);
 }

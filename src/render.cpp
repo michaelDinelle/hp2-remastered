@@ -284,6 +284,10 @@ REPLACE(ren_Unlock, (u32 o, u32 show) {
         shot.clear();
     }
     if (!show) return;
+    static bool count = getenv("COS_FPS");
+    static u64 from = now_ns();
+    static int pictures;
+    if (count && (pictures++, now_ns() - from > 2000000000)) logf_("%.0f pictures a second\n", pictures * 1e9 / (now_ns() - from)), pictures = 0, from = now_ns();
     if (!hidden) {
         int w, h;
         SDL_GetWindowSizeInPixels(window, &w, &h);
