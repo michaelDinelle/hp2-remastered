@@ -255,11 +255,12 @@ def build_ipad(sim):
 
 # --- pictures ---
 def draw(py):
-    if newer(ART / 'done', *ROOT.glob('art/*')):
+    if newer(ART / 'done', *ROOT.glob('art/*'), ROOT / 'tools/icon.py'):
         return
     with step('Drawing the new pictures'):
         shutil.rmtree(ART, ignore_errors=True)
         shutil.copytree(ROOT / 'art', ART)
+        run(py, ROOT / 'tools/icon.py', GAME, ART / 'icon.png')
         run(py, '-c', "import sys; from PIL import Image; Image.open(sys.argv[1]).save(sys.argv[2])", ART / 'icon.png', ART / 'icon.icns')
         (ART / 'done').touch()
 

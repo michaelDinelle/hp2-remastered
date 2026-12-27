@@ -1,5 +1,4 @@
 <p align="center">
-  <img src="art/icon.png" width="110" alt="">
 </p>
 <h1 align="center">Harry Potter and the Chamber of Secrets, remastered</h1>
 <p align="center">
