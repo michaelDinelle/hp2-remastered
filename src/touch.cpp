@@ -1,5 +1,6 @@
 #include "touch.h"
 #include "menu.h"
+#include "script.h"
 #include "ui.h"
 #include "video.h"
 #include <algorithm>
@@ -16,11 +17,11 @@ struct Button {
     const char *picture;
     float u, v; // how much of the picture is the medallion
 };
-static Button b[BUTTONS] = {{0, 0, 0, false, "HP2_Menu.Icons.HP2MenuWizardDuel", 1, 1}, {0, 0, 0, false, "HP2_Menu.Icons.HP2spellRictusempra", 1, 1},
+static Button b[BUTTONS] = {{0, 0, 0, false, "HP2_Menu.Icons.HP2MenuWizardDuel", 1, 1}, {0, 0, 0, false, nullptr, 1, 1},
                             {0, 0, 0, false, "HP2_Menu.Icons.HP2WiggenwellPotion", 1, 1}, {0, 0, 0, false, "HP2_Menu.Icons.HP2CardFolio", .41f, .5f},
                             {0, 0, 0, false, "HP2_Menu.Icons.HP2Maps", 1, 1}};
 static float stick_x, stick_y, stick_r, knob_x, knob_y;
-static bool held, want[4];
+static bool held;
 struct Finger {
     SDL_FingerID id;
     int role;
@@ -35,17 +36,10 @@ static struct {
     float x, y, w, h;
 } skip;
 
-static void walk(float x, float y) { // eight ways, like the keys
-    float l = hypotf(x, y);
-    bool now[4] = {l > .25f && -y > .38f * l, l > .25f && y > .38f * l, l > .25f && -x > .38f * l, l > .25f && x > .38f * l};
-    static const int keys[] = {'W', 'S', 'A', 'D'};
-    for (int i = 0; i < 4; i++)
-        if (now[i] != want[i]) play_key(keys[i], want[i] = now[i]);
-}
 static void push(const Finger &f) {
     float x = f.x - stick_x, y = f.y - stick_y, l = hypotf(x, y), k = l > stick_r ? stick_r / l : 1; // beyond the ring means all the way
     knob_x = x * k, knob_y = y * k;
-    walk(knob_x / stick_r, knob_y / stick_r);
+    play_stick(knob_x / stick_r, -knob_y / stick_r);
 }
 static void press(int i, bool on) {
     b[i].down = on;
@@ -56,9 +50,10 @@ static void press(int i, bool on) {
     if (i == B_MENU && !on) tap_key(27);
 }
 static void let_go(const Finger &f) {
-    if (f.role == STICK) held = false, knob_x = knob_y = 0, walk(0, 0);
+    if (f.role == STICK) held = false, knob_x = knob_y = 0, play_stick(0, 0);
     if (f.role >= 0 && b[f.role].down) press(f.role, false);
 }
+bool looking() { return std::any_of(fingers.begin(), fingers.end(), [](const Finger &f) { return f.role == LOOK && f.moved; }); }
 static bool in_menu() { return menu_open() || game_menu_open() || shopping(); }
 static bool on_skip(float x, float y) { return scene_on() && SDL_GetTicks() < skip_until && x > skip.x - 14 && y < skip.y + skip.h + 16; }
 void touch_event(const SDL_Event &e) {
@@ -142,12 +137,18 @@ static void place() { // clear of notches, round corners and the home bar
     auto put = [&](int i, float x, float y, float rad) { b[i].x = x, b[i].y = y, b[i].r = rad * u; };
     bool broom = flying(), duel = dueling();
     if (broom) B -= 84; // the two bars of the match are below
+    else if (SDL_min(ww, wh) > 600) B -= 46; // on a tablet thumbs rest higher than the corner
     if (duel) L += 118;
     put(B_CAST, R - 62 * u, B - 62 * u, 54);
     put(B_JUMP, R - 172 * u, B - 46 * u, 42);
     put(B_POTION, R - 46 * u, B - 172 * u, 33);
     put(B_MENU, R - 34 * u, T + 34 * u, 29);
     put(B_MAP, R - 106 * u, T + 34 * u, 29);
+    static int potions;
+    if (static int n; touch && player() && n++ % 15 == 0) potions = (int)run(obj(player(), "managerStatus"), "GetPotionCount");
+    static float shown; // the potion's button is there when a potion is
+    shown = SDL_clamp(shown + (potions > 0 ? 5 : -5) * step_seconds, 0.f, 1.f);
+    b[B_POTION].r *= shown;
     for (int i : {B_JUMP, B_POTION, B_MAP}) b[i].r *= !broom && !(duel && i != B_MAP);
     stick_r = 72 * u, stick_x = L + 112 * u, stick_y = B - 98 * u;
     skip = {R - 100, T + 4, 96, 30}; // above: words are below
@@ -168,11 +169,11 @@ void touch_draw() {
     ui_picture(our_picture("stick-knob.png"), stick_x + knob_x - n, stick_y + knob_y - n, 2 * n, 2 * n, held ? 0xffffffff : 0xffffffb0);
     for (const Button &k : b) {
         if (k.r <= 0) continue;
-        const Picture &p = picture(flying() && &k == &b[B_CAST] ? "HP2_Menu.Icons.HP2MenuQuidditch" : k.picture);
+        const Picture &p = !k.picture ? our_picture("jump.png") : picture(flying() && &k == &b[B_CAST] ? "HP2_Menu.Icons.HP2MenuQuidditch" : k.picture);
         float s = k.r * (k.down ? .93f : 1);
         Color c = k.down ? 0xffffffff : 0xffffffc8;
         ui_picture(our_picture("medallion.png"), k.x - s, k.y - s, 2 * s, 2 * s, c);
-        float q = k.v < 1 ? s * 1.15f / k.v : s * 1.9f;
+        float q = !k.picture ? s * 1.12f : k.v < 1 ? s * 1.15f / k.v : s * 1.9f;
         ui_picture(p, k.x - q / 2 * k.u, k.y - q / 2 * k.v, q * k.u, q * k.v, c, 0, 0, k.u, k.v);
     }
 }

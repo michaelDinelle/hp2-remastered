@@ -499,6 +499,8 @@ void launch(const std::string &command_line) {
     logf_("the engine runs\n");
     init_wide();
     init_menu();
+    void init_steps();
+    init_steps();
     if (command_line.find(TITLE) != std::string::npos) open_start();
 
     set("Core", "?GIsRunning@@3HA", 1);

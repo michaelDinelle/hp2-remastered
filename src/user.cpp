@@ -367,6 +367,31 @@ static void script() {
 
 void play_key(int v, bool on) { key(v, on); }
 void play_button(int which, bool on) { button(which, on); }
+// A stick points anywhere, the keys only eight ways: they start and stop Harry, and then the stick says where exactly.
+static float stick_x, stick_y;
+static bool by_thumb;
+void play_stick(float x, float y) {
+    static bool down_now[4];
+    static const int keys[] = {'W', 'S', 'D', 'A'};
+    float l = hypotf(x, y);
+    bool go = l > .22f, want[4] = {go && y > .38f * l, go && -y > .38f * l, go && x > .38f * l, go && -x > .38f * l};
+    for (int i = 0; i < 4; i++)
+        if (want[i] != down_now[i]) key(keys[i], down_now[i] = want[i]);
+    stick_x = go ? x / l : 0, stick_y = go ? y / l : 0, by_thumb = touch;
+}
+bool looking(); // touch.cpp: another finger turns the view
+void init_steps() {
+    hook("PlayerInput", "harry", [](Call &k) {
+        k.go();
+        if ((!stick_x && !stick_y) || flying() || dueling()) return;
+        u32 ahead = var(k.self, "aForward"), side = var(k.self, "aStrafe");
+        float much = SDL_max(fabsf(F32(ahead)), fabsf(F32(side)));
+        F32(ahead) = much * stick_y, F32(side) = much * stick_x;
+        // With one thumb the view comes round by itself, or Harry would go sideways for ever.
+        if (u32 cam = obj(k.self, "Cam"); by_thumb && much > 0 && settings.center && !looking() && cam && M8(var(cam, "CameraMode")) == 3)
+            M32(var(cam, "rDestRotation") + 4) += (s32)(stick_x * (stick_y < -.5f ? .35f : 1) * 62 * step_seconds * 65536 / 360);
+    });
+}
 void play_look(float dx, float dy) { move(mouse_x + dx, mouse_y + dy); }
 void play_point(float x, float y) { move(x, y); }
 bool scene_on() { // a scene has the camera, and the player has none of Harry
@@ -397,15 +422,12 @@ static void pad_button(int b, bool on) {
 static void pad_sticks() {
     if (!pad) return;
     static u64 last = now_ns();
-    static bool held[4], trigger;
+    static bool trigger, pushed;
     float dt = SDL_min((now_ns() - last) / 1e9f, .05f);
     last = now_ns();
     auto axis = [](SDL_GamepadAxis a) { float v = SDL_GetGamepadAxis(pad, a) / 32767.f; return fabsf(v) < .18f ? 0 : (v - copysignf(.18f, v)) / .82f; };
-    float x = axis(SDL_GAMEPAD_AXIS_LEFTX), y = axis(SDL_GAMEPAD_AXIS_LEFTY), u = axis(SDL_GAMEPAD_AXIS_RIGHTX), v = axis(SDL_GAMEPAD_AXIS_RIGHTY);
-    bool want[4] = {y < -.35f, y > .35f, x < -.35f, x > .35f};
-    static const int keys[] = {'W', 'S', 'A', 'D'};
-    for (int i = 0; i < 4; i++)
-        if (want[i] != held[i]) key(keys[i], held[i] = want[i]);
+    float x = axis(SDL_GAMEPAD_AXIS_LEFTX), y = -axis(SDL_GAMEPAD_AXIS_LEFTY), u = axis(SDL_GAMEPAD_AXIS_RIGHTX), v = axis(SDL_GAMEPAD_AXIS_RIGHTY);
+    if (bool p = x || y; p || pushed) play_stick(x, y), pushed = p;
     if (bool t = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 9000; t != trigger) button(0, trigger = t);
     if ((u || v) && !menu_open()) move(mouse_x + u * fabsf(u) * 1100 * dt, mouse_y + v * fabsf(v) * 750 * dt);
 }

@@ -10,5 +10,6 @@ void play_key(int vk, bool on);
 void tap_key(int vk);
 void play_button(int which, bool on);
 void play_look(float dx, float dy);
+void play_stick(float x, float y); // to the right, ahead; 0 0: let go
 void play_point(float x, float y); // the pointer, in the units of ui.h
 bool scene_on();                 // the game shows a scene that can be skipped
