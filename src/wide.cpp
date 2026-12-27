@@ -16,10 +16,13 @@ bool hide_words; // no subtitles
 bool hide_flat; // nothing flat at all: the title has its own
 bool tiles_off() { return no_tiles || hide_flat; }
 static bool border_drawn;
+bool film_borders();
 void wide_frame() { // a new picture begins
     if (!border_drawn) border = 0;
     border_drawn = false;
 }
+
+bool film_borders() { return border > .5f; }
 
 // The lens. Unreal keeps the width and cuts the height; we keep the height. In scenes the game puts black borders over
 // its 4:3 picture, and what is left has the form of today's screens: those we show whole, without borders.

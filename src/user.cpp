@@ -3,6 +3,7 @@
 #include "video.h"
 #include "script.h"
 #include "menu.h"
+#include "touch.h"
 #include <deque>
 #include <functional>
 #include <map>
@@ -298,11 +299,28 @@ static void script() {
             }
             logf_("\n");
         });
-        else if (!strcmp(c, "shot")) screenshot(a);
+        else if (!strcmp(c, "down") || !strcmp(c, "drag") || !strcmp(c, "up")) { // a finger: which, x, y
+            SDL_Event f = {};
+            float fx = 0, fy = 0;
+            int id = 0;
+            sscanf(a, "%d %f %f", &id, &fx, &fy);
+            f.type = *c == 'u' ? SDL_EVENT_FINGER_UP : c[1] == 'o' ? SDL_EVENT_FINGER_DOWN : SDL_EVENT_FINGER_MOTION;
+            f.tfinger.fingerID = id + 1, f.tfinger.x = fx / width, f.tfinger.y = fy / 480;
+            touch_event(f);
+        } else if (!strcmp(c, "shot")) screenshot(a);
         else if (!strcmp(c, "quit")) leaving = true;
     }
 }
 
+void play_key(int v, bool on) { key(v, on); }
+void play_button(int which, bool on) { button(which, on); }
+void play_look(float dx, float dy) { move(mouse_x + dx, mouse_y + dy); }
+void play_point(float x, float y) { move(x, y); }
+bool scene_on() { // a scene has the camera, and the player has none of Harry
+    u32 h = player();
+    if (!h || menu_open()) return false;
+    return flag(console(), "bFastForwarding") || flag(h, "bIsCaptured") || film_borders();
+}
 // A controller plays the keys and the mouse.
 static SDL_Gamepad *pad;
 static void pad_button(int b, bool on) {
@@ -354,6 +372,7 @@ static void pump() {
     check_shape();
     mouse_mode();
     pad_sticks();
+    touch_frame();
     while (!soon.empty() && soon.front().first < now_ns()) {
         int b = soon.front().second;
         soon.pop_front(), button(b, false);
@@ -373,7 +392,12 @@ static void pump() {
         case SDL_EVENT_TEXT_INPUT:
             for (char16_t c : utf16(e.text.text)) post(focus, WM_CHAR, c, 1);
             break;
+        case SDL_EVENT_FINGER_DOWN:
+        case SDL_EVENT_FINGER_UP:
+        case SDL_EVENT_FINGER_CANCELED:
+        case SDL_EVENT_FINGER_MOTION: touch_event(e); break;
         case SDL_EVENT_MOUSE_MOTION: {
+            if (e.motion.which == SDL_TOUCH_MOUSEID) break;
             int w = width, h = height, ww = 1, wh = 1;
             SDL_GetWindowSize(window, &ww, &wh);
             if (SDL_GetWindowRelativeMouseMode(window)) move(mouse_x + e.motion.xrel, mouse_y + e.motion.yrel);
@@ -382,6 +406,7 @@ static void pump() {
         }
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
         case SDL_EVENT_MOUSE_BUTTON_UP:
+            if (e.button.which == SDL_TOUCH_MOUSEID) break;
             if (e.button.button <= 3) button(e.button.button == 1 ? 0 : e.button.button == 3 ? 1 : 2, e.button.down);
             break;
         case SDL_EVENT_MOUSE_WHEEL:

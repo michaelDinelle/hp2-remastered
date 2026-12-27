@@ -4,18 +4,18 @@
 - [ ] Which engine, which processor, which graphics and sound, what is protected, what is data ([native.md](native.md))
 - [ ] ▸ Title or first level on the screen, by the game's own code
 - [ ] Sound, music, speech and films, each once: played, stopped, and *not* still playing in the next place
-- [ ] **Every level opens and closes** by script; look at the sheet of pictures
-- [ ] New game → play → save → quit → load → the same place, the same things in the pockets
+- [x] **Every level opens and closes** by script; look at the sheet of pictures
+- [x] New game → play → save → quit → load → the same place, the same things in the pockets
 - [ ] Speed is right at 30, 60 and 120 pictures a second, and the frame time has no spikes
 
 ## 2 · Looks right on today's screens
 
-- [ ] Fills any window: 16:9, 16:10, 21:9, 4:3, a phone, upright. More world at the sides, nothing stretched, nothing cut
+- [x] Fills any window: 16:9, 16:10, 21:9, 4:3, a phone, upright. More world at the sides, nothing stretched, nothing cut
 - [ ] As sharp as the screen, edges smoothed; letters and icons at a size one can read from the sofa, not shrunk by the resolution
-- [ ] Everything that was glued to 4:3: bars, pointers, fades, loading screens, film borders, credits, menu backgrounds, corners nobody clears
+- [x] Everything that was glued to 4:3: bars, pointers, fades, loading screens, film borders, credits, menu backgrounds, corners nobody clears
 - [ ] Things that wait just outside the old picture do not pop in at the new edge
 - [ ] Everything moves as smoothly as the camera does: bodies, particles, moving platforms, first person hands
-- [ ] A comfortable angle of view, and a slider for it
+- [x] A comfortable angle of view, and a slider for it
 - [ ] The original's own best effects are on, fast, and do not flicker (hold still for 300 pictures and compare them)
 - [ ] Opens in its final shape: no flash of another size, no black, no old message for a blink
 
@@ -31,7 +31,7 @@
 ## 4 · Menus
 
 - [ ] Start, pause, load, save, options, credits: one family, in the game's own letters and materials, filling the screen
-- [ ] Continue comes first when there is something to continue. Saves have a picture, a place and a time
+- [x] Continue comes first when there is something to continue. Saves have a picture, a place and a time
 - [ ] Options in groups with a word and a live picture for each: picture, view, sound, controls (keys that can be changed), language, the original look
 - [ ] Complete with arrows and Enter, with the mouse, with a controller, with a finger. Back is always visible
 - [ ] The game's own messages, tips and prompts match, and name the keys as they are now

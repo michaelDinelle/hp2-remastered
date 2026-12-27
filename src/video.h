@@ -16,5 +16,6 @@ struct View {
 extern View view;
 void original_look(bool on);
 extern bool old_look;
+bool film_borders();    // the game has its borders for scenes in the picture
 bool game_menu_open(); // the game's own book of menus
 extern float lens;

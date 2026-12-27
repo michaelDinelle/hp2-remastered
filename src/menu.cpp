@@ -1,4 +1,5 @@
 #include "menu.h"
+#include "touch.h"
 #include "script.h"
 #include "ui.h"
 #include "video.h"
@@ -37,7 +38,7 @@ static std::string art_dir() {
     std::string d = std::string(b ? b : "") + "art/";
     return access(d.c_str(), R_OK) ? game_dir + "/../remaster/art/" : d;
 }
-static const Picture &ours(const char *name) {
+const Picture &our_picture(const char *name) {
     static std::map<std::string, Picture> known;
     auto [i, fresh] = known.try_emplace(name);
     if (fresh)
@@ -49,7 +50,7 @@ static const Picture &ours(const char *name) {
     return i->second;
 }
 void butterfly(float x, float y, float size, float beat, Color c = 0xffffffff) { // x, y: its middle; beat: 0 closed, 1 spread
-    const Picture &p = ours("butterfly.png");
+    const Picture &p = our_picture("butterfly.png");
     float w = size / 2 * beat;
     ui_picture(p, x - w, y - size / 2, w, size, c, 0, 0, .5f, 1);
     Color dim = c; // the far wing a little darker while they move
@@ -483,7 +484,10 @@ static void draw_slider(const Row &r, int i) {
     ui_rect(b.x + b.w * r.slider - 2.5f, b.y - 3, 5, b.h + 6, 0xffe9a8ff, 0xc07a1cff);
 }
 void menu_draw() {
-    if (page == NONE) return;
+    if (page == NONE) {
+        if (touch) ui_begin(), touch_draw(), ui_end();
+        return;
+    }
     build();
     float t = seconds() - opened, in = SDL_min(1.f, t * 5);
     ui_begin();
