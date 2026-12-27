@@ -104,8 +104,9 @@ void touch_event(const SDL_Event &e) {
         return;
     }
     if (f.role == POINT) {
+        bool ours = menu_open() || f.slides; // asked before: a tap that closes our menu is not also one for the book under it
         if (menu_open() && !f.slides && !f.moved) menu_click(true);
-        if (menu_open() || f.slides) menu_click(false);
+        if (ours) menu_click(false);
         else if (!f.moved) clicks.push_back({now + 50, true}), clicks.push_back({now + 120, false}); // the book believes a click only where its pointer has been
     }
     let_go(f);
