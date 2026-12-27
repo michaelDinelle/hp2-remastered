@@ -153,9 +153,13 @@ static void place() { // clear of notches, round corners and the home bar
     shown = SDL_clamp(shown + (potions > 0 ? 5 : -5) * step_seconds, 0.f, 1.f);
     b[B_POTION].r *= shown;
     for (int i : {B_JUMP, B_POTION, B_MAP}) b[i].r *= !broom && !(duel && i != B_MAP);
-    thumb_room = touch && !broom && !duel ? 480 - (B - 214 * u) : 0;
     stick_r = 72 * u, stick_x = L + 112 * u, stick_y = B - 98 * u;
     skip = {R - 100, T + 4, 96, 30}; // above: words are below
+}
+void touch_room(float &above, float &below) {
+    bool here = touch && player() && !in_menu() && !scene_on();
+    above = here ? b[B_MENU].y + b[B_MENU].r : 0;
+    below = here ? 480 - (stick_y - stick_r * 1.1f) : 0;
 }
 void touch_draw() {
     if (!touch) return;

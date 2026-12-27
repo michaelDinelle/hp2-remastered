@@ -1,6 +1,7 @@
 // A picture as wide as the window: a wider lens, and everything flat in its place.
 #include "native.h"
 #include "script.h"
+#include "touch.h"
 #include "video.h"
 
 float lens = 1; // the player's wish, from the options
@@ -216,6 +217,28 @@ void init_wide() {
             k.go();
             in_corner = was;
         });
+    // On a touch screen the potion's button counts already: the game's own potion would be a second one beside it.
+    hook("RenderHudItemManager", "StatusGroupPotions", [](Call &k) {
+        bool was = no_tiles;
+        no_tiles |= touch && !game_menu_open() && !flying() && !dueling();
+        k.go();
+        no_tiles = was;
+    });
+    // The others keep their corners, but not under a thumb: points below the buttons, ingredients above the stick.
+    hook("RenderHudItemManager", "StatusGroupHousePoints", [](Call &k) {
+        float above, below;
+        touch_room(above, below);
+        nudge_y = above;
+        k.go();
+        nudge_y = 0;
+    });
+    hook("RenderHudItemManager", "StatusGroupPotionIngr", [](Call &k) {
+        float above, below;
+        touch_room(above, below);
+        nudge_y = -below;
+        k.go();
+        nudge_y = 0;
+    });
     hook("DrawBorder", "CutSceneManager", [](Call &k) {
         float most = 480 * .125f;
         border = SDL_clamp(real(k.self, "fCurrBorderHeight") / most, 0.f, 1.f);

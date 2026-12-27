@@ -313,7 +313,11 @@ static void script() {
         else if (!strcmp(c, "text")) for (; *a; a++) post(focus, WM_CHAR, *a, 1);
         else if (!strcmp(c, "exec")) console(a);
         else if (!strcmp(c, "run")) run(player(), a);
-        else if (!strcmp(c, "potions")) run(player(), "AddPotionsPoints", {{"iPoints", (u32)x}});
+        else if (!strcmp(c, "give")) { // give StatusGroupPotions StatusItemWiggenwell 3
+            char group[64] = {}, item[64] = {};
+            sscanf(a, "%63s %63s %d", group, item, &x);
+            run(obj(player(), "managerStatus"), "IncrementCount", {{"classGroup", find_object("Class", group)}, {"classItem", find_object("Class", item)}, {"nNum", (u32)x}});
+        }
         else if (!strcmp(c, "cam")) view.on = sscanf(a, "%f %f %f %d %d %f", &view.at[0], &view.at[1], &view.at[2], &view.turn[0], &view.turn[1], &view.angle) > 2;
         else if (!strcmp(c, "where")) {
             u32 p = var(player(), "Location"), r = var(player(), "Rotation");

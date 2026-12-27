@@ -29,7 +29,7 @@ void film_picture(int w, int h);
 void film_sound();
 void to_picture(float &x, float &y);
 extern bool in_corner;
-extern float inset_left, inset_right, thumb_room; // thumb_room: how much of the right corner below belongs to the buttons
+extern float inset_left, inset_right, nudge_y; // nudge: what is drawn now moves down this far
 bool skipping();       // the scene is run to its end as fast as it goes
 float since_skip();    // seconds since that began; negative: since it ended, or long ago
 bool film_borders();    // the game has its borders for scenes in the picture

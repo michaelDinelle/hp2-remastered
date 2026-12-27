@@ -17,7 +17,7 @@ enum { // how a surface is drawn: Unreal's PolyFlags
 };
 extern int shift_x;
 bool in_corner; // a picture of the heads-up display
-float inset_left, inset_right, thumb_room; // what a notch or round corners take, in our units
+float inset_left, inset_right, nudge_y; // what a notch or round corners take, in our units
 extern bool grow;
 bool tiles_off();
 void menu_tick();
@@ -762,7 +762,7 @@ REPLACE(ren_DrawTile, (u32 o, u32 frame, u32 info, float x, float y, float xl, f
                        float z, Plane color, Plane fog, u32 flags) {
     if (tiles_off() || blind) return;
     if (z <= 1.01f && !near_things.empty()) draw_near(); // now comes what is flat on the screen
-    if (in_corner && x + xl / 2 > width * .75f && y > 300) y -= thumb_room;
+    y += nudge_y;
     if (in_corner) x += x + xl / 2 < width * .4f ? inset_left : x + xl / 2 > width * .6f ? -inset_right : 0;
     float real_x = x + shift_x, real_xl = xl;
     if (grow && shift_x > 0) {
