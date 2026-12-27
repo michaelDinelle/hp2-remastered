@@ -7,11 +7,6 @@
 #include <math.h>
 #include <vector>
 
-#ifdef SDL_PLATFORM_IOS
-static const bool PAD = true;
-#else
-static const bool PAD = false;
-#endif
 bool touch = PAD || (getenv("COS_TOUCH") && atoi(getenv("COS_TOUCH")));
 enum { B_CAST, B_JUMP, B_POTION, B_MENU, B_MAP, BUTTONS };
 enum { LOOK = -1, STICK = -2, POINT = -3, IDLE = -4 };
@@ -67,7 +62,10 @@ static void let_go(const Finger &f) {
 static bool in_menu() { return menu_open() || game_menu_open(); }
 static bool on_skip(float x, float y) { return scene_on() && SDL_GetTicks() < skip_until && x > skip.x - 14 && y < skip.y + skip.h + 16; }
 void touch_event(const SDL_Event &e) {
-    float x = e.tfinger.x * width, y = e.tfinger.y * 480;
+    int ww = 1, wh = 1;
+    SDL_GetWindowSize(window, &ww, &wh);
+    float x = e.tfinger.x * ww, y = e.tfinger.y * wh;
+    to_picture(x, y);
     u64 now = SDL_GetTicks();
     touch = true;
     auto i = std::find_if(fingers.begin(), fingers.end(), [&](const Finger &f) { return f.id == e.tfinger.fingerID; });

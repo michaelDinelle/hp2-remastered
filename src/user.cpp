@@ -45,19 +45,20 @@ void make_window(int w, int h) {
     if (window) return;
     if (hidden) SDL_SetHint(SDL_HINT_MAC_BACKGROUND_APP, "1");
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_GAMEPAD)) fatal("no video: %s", SDL_GetError());
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 4);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 1);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, PAD ? 3 : 4);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, PAD ? 0 : 1);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, PAD ? SDL_GL_CONTEXT_PROFILE_ES : SDL_GL_CONTEXT_PROFILE_CORE);
+    if (!PAD) SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG);
+    if (PAD) SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight"), SDL_SetHint(SDL_HINT_IOS_HIDE_HOME_INDICATOR, "2");
     w = 1280, h = 720;
     if (const char *s = getenv("COS_SHAPE")) sscanf(s, "%dx%d", &w, &h);
     else if (SDL_Rect r; !hidden && SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &r)) { // a wide window, most of the screen
         h = SDL_min(r.h * .85, r.w * .85 * 9 / 16), w = h * 16 / 9;
     }
     window = SDL_CreateWindow("Harry Potter and the Chamber of Secrets", w, h,
-                              SDL_WINDOW_OPENGL | SDL_WINDOW_HIGH_PIXEL_DENSITY | (hidden ? SDL_WINDOW_HIDDEN : SDL_WINDOW_RESIZABLE));
+                              SDL_WINDOW_OPENGL | SDL_WINDOW_HIGH_PIXEL_DENSITY | (hidden ? SDL_WINDOW_HIDDEN : SDL_WINDOW_RESIZABLE) | (PAD ? SDL_WINDOW_FULLSCREEN | SDL_WINDOW_BORDERLESS : 0));
     if (!window) fatal("no window: %s", SDL_GetError());
-    SDL_StartTextInput(window);
+    if (!PAD) SDL_StartTextInput(window); // there it would bring up the keyboard
 }
 
 static u32 create(u32 ex, u32 cls, u32 title, u32 style, s32 x, s32 y, s32 w, s32 h, u32 parent, u32 menu, u32 inst, u32 param) {
@@ -398,10 +399,10 @@ static void pump() {
         case SDL_EVENT_FINGER_MOTION: touch_event(e); break;
         case SDL_EVENT_MOUSE_MOTION: {
             if (e.motion.which == SDL_TOUCH_MOUSEID) break;
-            int w = width, h = height, ww = 1, wh = 1;
-            SDL_GetWindowSize(window, &ww, &wh);
+            float x = e.motion.x, y = e.motion.y;
+            to_picture(x, y);
             if (SDL_GetWindowRelativeMouseMode(window)) move(mouse_x + e.motion.xrel, mouse_y + e.motion.yrel);
-            else move(e.motion.x * w / ww, e.motion.y * h / wh);
+            else move(x, y);
             break;
         }
         case SDL_EVENT_MOUSE_BUTTON_DOWN:

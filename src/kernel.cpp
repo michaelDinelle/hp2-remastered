@@ -1,6 +1,8 @@
 // KERNEL32.dll and the few functions from other parts of Windows that have nothing to do with windows.
 #include "rt.h"
 #include <SDL3/SDL.h>
+#include <algorithm>
+#include <dirent.h>
 #include <fcntl.h>
 #include <map>
 #include <pthread.h>
@@ -18,14 +20,41 @@ static std::string user_dir() {
     }();
     return d;
 }
+static std::string any_case(std::string p) { // Windows does not care about capitals; an iPad does
+    if (!access(p.c_str(), F_OK)) return p;
+    static std::map<std::string, std::map<std::string, std::string>> known; // the game's folders never change
+    size_t from = game_dir.size();
+    if (p.compare(0, from, game_dir)) return p;
+    std::string out = game_dir;
+    while (from < p.size()) {
+        while (from < p.size() && p[from] == '/') from++;
+        size_t to = std::min(p.find('/', from), p.size());
+        std::string part = p.substr(from, to - from), low = part;
+        for (char &c : low) c = tolower(c);
+        auto [i, fresh] = known.try_emplace(out);
+        if (fresh)
+            if (DIR *d = opendir(out.c_str())) {
+                while (dirent *e = readdir(d)) {
+                    std::string n = e->d_name, l = n;
+                    for (char &c : l) c = tolower(c);
+                    i->second[l] = n;
+                }
+                closedir(d);
+            }
+        auto f = i->second.find(low);
+        out += "/" + (f == i->second.end() ? part : f->second);
+        from = to;
+    }
+    return out;
+}
 std::string host_path(std::string p) {
     for (char &c : p)
         if (c == '\\') c = '/';
     if (!strncasecmp(p.c_str(), "c:/user/harry potter ii", 23)) return user_dir() + p.substr(23); // our own folder is enough
     if (!strncasecmp(p.c_str(), "c:/user", 7)) return user_dir() + p.substr(7);
-    if (!strncasecmp(p.c_str(), "c:/cos", 6)) return game_dir + p.substr(6);
-    if (p.size() > 1 && p[1] == ':') return game_dir + "/" + p.substr(p.size() > 2 && p[2] == '/' ? 3 : 2);
-    return game_dir + "/System/" + p;
+    if (!strncasecmp(p.c_str(), "c:/cos", 6)) return any_case(game_dir + p.substr(6));
+    if (p.size() > 1 && p[1] == ':') return any_case(game_dir + "/" + p.substr(p.size() > 2 && p[2] == '/' ? 3 : 2));
+    return any_case(game_dir + "/System/" + p);
 }
 
 static u32 last_error;

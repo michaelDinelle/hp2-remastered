@@ -18,8 +18,14 @@ typedef float __attribute__((aligned(1), may_alias)) f32a;
 typedef double __attribute__((aligned(1), may_alias)) f64a;
 
 // The game's 4 GB lie here, above the range reserved for the graphics card.
+#include <TargetConditionals.h>
+#if TARGET_OS_IPHONE && !TARGET_OS_SIMULATOR // an app gets less there: this much of the 4 GB, below the end of what it may use
+#define MB 0x300000000ull
+#define MEMORY 0x40000000ull
+#else
 #define MB 0x10000000000ull
 #define MEMORY 0x100000000ull
+#endif
 #define M8(a) (*(u8 *)(MB + (u32)(a)))
 #define M16(a) (*(u16a *)(MB + (u32)(a)))
 #define M32(a) (*(u32a *)(MB + (u32)(a)))

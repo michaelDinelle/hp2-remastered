@@ -1,0 +1,384 @@
+#!/usr/bin/env python3
+"""Harry Potter and the Chamber of Secrets (2002, PC), made native from your own copy.
+
+  ./remaster "/path/to/your disc.iso"     the disc as a file, a drive with the disc in it, or a folder with the installed game
+  ./remaster --for ipad                   mac, ipad or simulator (of an iPad); mac if left out
+  ./remaster --check                      afterwards, let the finished game open every level, unseen
+
+Nothing of the game comes with this project, and nothing leaves your computer: everything is made here, from the files you bring.
+"""
+
+import argparse
+import hashlib
+import os
+import platform
+import plistlib
+import shutil
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+BUILD = ROOT / 'build'
+GAME, GEN, ART = (BUILD / d for d in ('game', 'translated', 'art'))
+NAME = 'Chamber of Secrets'
+LIBRARIES = ('ALAudio', 'Core', 'D3DDrv', 'Editor', 'Engine', 'Fire', 'Render', 'WinDrv', 'Window')
+KNOWN = '077e9c074d96e2c7f5ce754e789f3c30af89c47cf9dab231893d19f9a21c8116'  # those libraries in the version that is understood
+HOST = {'Darwin': 'mac', 'Windows': 'windows'}.get(platform.system(), platform.system())
+
+
+def stop(*lines):
+    sys.exit('\n' + '\n'.join(lines) + '\n')
+
+
+def run(*a, **k):
+    r = subprocess.run([str(x) for x in a], capture_output=True, text=True, errors='replace', **k)
+    if r.returncode:
+        stop(f'This step failed: {" ".join(str(x) for x in a)[:300]}', (r.stdout + r.stderr)[-3000:])
+    return r.stdout
+
+
+class step:
+    """One line on the screen for each step, with the time it took."""
+
+    def __init__(self, what):
+        print(f'  {what} …', end='', flush=True)
+        self.t = time.time()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, kind, *_):
+        print(f' {"failed" if kind else "done"} ({time.time() - self.t:.0f} s)', flush=True)
+
+
+# --- tools ---
+HOW = {'7z': 'brew install sevenzip', 'unshield': 'brew install unshield', 'clang++': 'xcode-select --install'}
+
+
+def need(*tools):
+    missing = [t for t in tools if not shutil.which(t)]
+    if not missing:
+        return
+    lines = [f'  {HOW.get(t, "install " + t)}' for t in missing]
+    if HOST == 'mac' and any('brew' in x for x in lines) and not shutil.which('brew'):
+        lines.insert(0, '  Homebrew first: https://brew.sh')
+    if sys.stdin.isatty() and all(x.startswith('  brew') or x.startswith('  winget') for x in lines):
+        print('These free tools are needed:', *lines, sep='\n')
+        if input('Install them now? [Y/n] ').strip().lower() in ('', 'y', 'yes'):
+            for x in lines:
+                subprocess.run(x.split(), check=True)
+            if all(shutil.which(t) for t in tools):
+                return
+            stop('Installed. Please close this window and start again, so that they are found.')
+    stop('Some free tools are missing. Install them like this, then start again:', *lines)
+
+
+def python(*extra):
+    """A Python of our own with what the scripts need, so that nothing on the computer changes."""
+    exe = BUILD / 'venv/bin/python'
+    if not exe.exists():
+        run(sys.executable, '-m', 'venv', BUILD / 'venv')
+    want = ['capstone', 'pefile', 'pillow', 'numpy', *extra]
+    have = {x.split('==')[0].lower() for x in run(exe, '-m', 'pip', 'list', '--format=freeze', '--disable-pip-version-check').split()}
+    if missing := [p for p in want if p not in have]:
+        with step(f'Getting {", ".join(missing)}'):
+            run(exe, '-m', 'pip', 'install', '-q', '--disable-pip-version-check', *missing)
+    return exe
+
+
+# --- your copy ---
+def find_copy():
+    if (BUILD / 'game.from').exists():
+        return Path((BUILD / 'game.from').read_text())
+    places = [ROOT, ROOT.parent, Path.home() / 'Downloads', Path.home() / 'Desktop']
+    found = [f for p in places if p.is_dir() for f in sorted(p.glob('*.iso')) if 'chamber' in f.name.lower()]
+    if not found:
+        stop('Where is your copy of the game?', '  ./remaster "/path/to/your disc.iso"', '  A drive with the disc in it, or a folder with the installed game, will do as well.')
+    return found[-1]
+
+
+DROP = ('secdrv.sys', 'drvmgt.dll', 'game.exe', 'sx.exe', '*.tmp', '*.016', '*.256', '*.scc', '*.dsp')  # the copy protection and what it guards are never read
+
+
+def known(system):
+    files = [system / f'{n}.dll' for n in LIBRARIES]
+    if not all(f.exists() for f in files):
+        return False
+    return hashlib.sha256(''.join(hashlib.sha256(f.read_bytes()).hexdigest() for f in files).encode()).hexdigest() == KNOWN
+
+
+def clone(a, b):
+    b.parent.mkdir(parents=True, exist_ok=True)
+    run('cp', '-cR', a, b)
+
+
+def from_disc(disc, tmp, to):
+    """InstallShield keeps the files in cabinets, in groups without names: each is known by what lies in it."""
+    need('unshield')
+    cabinet = next((f for f in sorted(disc.rglob('*')) if f.name.lower() == 'data1.cab'), None) or stop(f'There is no game in {disc}.')
+    run('unshield', '-d', tmp / 'groups', 'x', cabinet)
+    for d in sorted((tmp / 'groups').iterdir()):
+        kinds = {f.suffix.lower() for f in d.iterdir()} if d.is_dir() else set()
+        names = {f.name.lower() for f in d.iterdir()} if d.is_dir() else set()
+        where = 'System' if 'core.dll' in names else 'Maps' if '.unr' in kinds else 'Music' if '.ogg' in kinds else 'Textures' if '.utx' in kinds else 'Sounds' if 'alldialog.uax' in names else None
+        if where:
+            run('cp', '-cR', f'{d}/', to / where)
+    for f in disc.rglob('*'):  # one package lies beside the cabinets
+        if f.name.lower() == 'hgame.u':
+            shutil.copy(f, to / 'System/HGame.u')
+
+
+def unpack(copy):
+    mark = BUILD / 'game.from'
+    if mark.exists() and mark.read_text() == str(copy) and known(GAME / 'System'):
+        return
+    tmp = BUILD / 'unpacking'
+    for d in (tmp, GAME):
+        shutil.rmtree(d, ignore_errors=True)
+    to = tmp / 'game'
+    to.mkdir(parents=True)
+    with step('Unpacking your copy'):
+        if (copy / 'System/Core.dll').exists():
+            for d in ('System', 'Maps', 'Music', 'Textures', 'Sounds'):
+                clone(copy / d, to / d)
+        elif copy.is_dir():
+            from_disc(copy, tmp, to)
+        else:
+            need('7z')
+            run('7z', 'x', '-y', f'-o{tmp / "disc"}', copy)
+            from_disc(tmp / 'disc', tmp, to)
+    if not known(to / 'System'):
+        stop('This is another edition of the game than the one that is understood so far (PC, United Kingdom, 2002).')
+    for f in (to / 'System').iterdir():
+        if any(Path(f.name.lower()).match(p) for p in DROP):
+            f.unlink()
+    to.rename(GAME)
+    shutil.rmtree(tmp)
+    mark.write_text(str(copy))
+
+
+# --- from the program to something this computer runs ---
+def newer(target, *sources):
+    """Is target up to date?"""
+    return target.exists() and all(s.stat().st_mtime <= target.stat().st_mtime for s in sources)
+
+
+def translate(py):
+    done, script = GEN / 'tables.cpp', ROOT / 'tools/recomp.py'
+    if newer(done, script, ROOT / 'src/replaced.txt'):
+        return
+    with step('Translating the program into C++'):
+        GEN.mkdir(parents=True, exist_ok=True)
+        run(py, script, GAME / 'System', GEN)
+
+
+SAME = ['-std=gnu++20', '-O2', '-fno-strict-aliasing', '-fwrapv', '-ffp-contract=off', '-w', f'-I{ROOT}/lib/include', f'-I{ROOT}/lib/vorbis', f'-I{ROOT}/src', f'-I{GEN}']  # fmt: skip
+MACOS, IOS = '11.0', '16.0'
+
+
+def compile_all(to, flags):
+    """Every source to an object file; only what changed since the last time."""
+    to.mkdir(parents=True, exist_ok=True)
+    headers = [*ROOT.glob('src/*.h'), GEN / 'native.h', ROOT / 'remaster.py']
+    jobs, objects = [], []
+    sources = [*ROOT.glob('src/*.cpp'), *ROOT.glob('src/*.mm'), *ROOT.glob('lib/vorbis/*.c'), *GEN.glob('*.cpp')]
+    for f in sorted(sources, key=lambda f: -f.stat().st_size):
+        o = to / (f.name + '.o')
+        objects.append(o)
+        depends = [f, GEN / 'protos.h', ROOT / 'src/cpu.h'] if f.parent == GEN else [f] if f.suffix == '.c' else [f, *headers]
+        if not newer(o, *depends):
+            same = [x for x in SAME if f.suffix != '.c' or '++' not in x]
+            jobs.append(['clang' if f.suffix == '.c' else 'clang++', *same, *flags, *(['-fobjc-arc'] if f.suffix == '.mm' else []), '-c', f, '-o', o])
+    if jobs:
+        with step(f'Compiling {len(jobs)} files'), ThreadPoolExecutor(os.cpu_count()) as pool:
+            list(pool.map(lambda j: run(*j), jobs))
+    return objects
+
+
+def build_mac(archs):
+    need('clang++')
+    sdl = BUILD / 'mac/SDL3.framework'  # a copy, because macOS does not let a program load what came with a downloaded ZIP
+    if not sdl.exists():
+        shutil.copytree(ROOT / 'lib/mac/SDL3.framework', sdl, symlinks=True)
+    thin = []
+    for a in archs:
+        flags = [
+            '-arch',
+            a,
+            f'-mmacosx-version-min={MACOS}',
+            '-DGL_SILENCE_DEPRECATION',
+            '-mcpu=apple-m1' if a == 'arm64' else '-march=x86-64-v2',
+        ]
+        objects = compile_all(BUILD / 'mac' / a, flags)
+        exe = BUILD / 'mac' / a / 'chamber'
+        if not newer(exe, *objects):
+            system = [x for f in ('OpenGL', 'AppKit', 'CoreText', 'CoreGraphics') for x in ('-framework', f)]
+            run(
+                'clang++',
+                *flags[:3],
+                '-o',
+                exe,
+                *objects,
+                f'-F{BUILD}/mac',
+                '-framework',
+                'SDL3',
+                *system,
+                '-Wl,-rpath,@executable_path/../Frameworks',
+                f'-Wl,-rpath,{BUILD}/mac',
+            )
+        thin.append(exe)
+    exe = BUILD / 'mac' / 'chamber'
+    run('lipo', '-create', *thin, '-output', exe)
+    return exe
+
+
+def build_ipad(sim):
+    need('xcrun')
+    sdk = run('xcrun', '--sdk', 'iphonesimulator' if sim else 'iphoneos', '--show-sdk-path').strip()
+    flags = [
+        '-target',
+        f'arm64-apple-ios{IOS}' + ('-simulator' if sim else ''),
+        '-isysroot',
+        sdk,
+        '-mcpu=apple-a12',
+        '-DGLES_SILENCE_DEPRECATION',
+    ]
+    objects = compile_all(BUILD / 'ipad' / ('simulator' if sim else 'objects'), flags)
+    lib = BUILD / 'ipad' / 'libchamber.a'
+    lib.unlink(missing_ok=True)
+    run('ar', 'rcs', lib, *objects)
+
+
+# --- pictures ---
+def draw(py):
+    if newer(ART / 'done', *ROOT.glob('art/*')):
+        return
+    with step('Drawing the new pictures'):
+        shutil.rmtree(ART, ignore_errors=True)
+        shutil.copytree(ROOT / 'art', ART)
+        run(py, '-c', "import sys; from PIL import Image; Image.open(sys.argv[1]).save(sys.argv[2])", ART / 'icon.png', ART / 'icon.icns')
+        (ART / 'done').touch()
+
+
+# --- the finished app ---
+def fill(to):
+    for a, b in ((GAME, 'game'), (ART, 'art')):
+        shutil.rmtree(to / b, ignore_errors=True)
+        clone(a, to / b)
+    (to / 'art/done').unlink(missing_ok=True)
+
+
+def pack_mac(exe):
+    app, new = ROOT / f'{NAME}.app', BUILD / 'mac' / 'new.app'
+    with step(f'Putting together {app.name}'):
+        shutil.rmtree(new, ignore_errors=True)
+        for d in ('MacOS', 'Frameworks', 'Resources'):
+            (new / 'Contents' / d).mkdir(parents=True)
+        info = plistlib.loads((ROOT / 'platform/mac/Info.plist').read_bytes()) | {'LSMinimumSystemVersion': MACOS}
+        (new / 'Contents/Info.plist').write_bytes(plistlib.dumps(info))
+        shutil.copy(exe, new / 'Contents/MacOS/chamber')
+        run('install_name_tool', '-delete_rpath', f'{BUILD}/mac', new / 'Contents/MacOS/chamber')
+        shutil.copytree(BUILD / 'mac/SDL3.framework', new / 'Contents/Frameworks/SDL3.framework', symlinks=True)
+        shutil.copy(ART / 'icon.icns', new / 'Contents/Resources')
+        fill(new / 'Contents/Resources')
+        for part in ('Contents/Frameworks/SDL3.framework', ''):
+            run('codesign', '-s', '-', '-f', new / part)
+        run('codesign', '--verify', '--deep', '--strict', new)
+        shutil.rmtree(app, ignore_errors=True)
+        new.rename(app)
+    return app
+
+
+def pack_ipad(bundle, sim):
+    work = BUILD / 'ipad'
+    team = ''
+    if not sim:
+        known = subprocess.run(
+            ['defaults', 'read', 'com.apple.dt.Xcode', 'IDEProvisioningTeamByIdentifier'], capture_output=True, text=True
+        ).stdout
+        team = next((x.split('=')[1].strip(' ;"') for x in known.splitlines() if 'teamID' in x), '')
+        if not team:
+            stop(
+                'Xcode does not know you yet.',
+                '  Open Xcode, Settings, Accounts, and add your Apple Account (a free one will do), then start again.',
+            )
+    remembered = BUILD / 'ipad.id'
+    bundle = bundle or (remembered.read_text() if remembered.exists() else f'local.{team.lower() or "simulator"}.chamber')
+    if not sim:
+        remembered.write_text(bundle)  # the same next time, or it would be another app with other saved games
+    icons = work / 'Assets.xcassets/AppIcon.appiconset'
+    icons.mkdir(parents=True, exist_ok=True)
+    shutil.copy(ART / 'icon.png', icons)
+    (icons / 'Contents.json').write_text(
+        '{"images":[{"filename":"icon.png","idiom":"universal","platform":"ios","size":"1024x1024"}],"info":{"author":"xcode","version":1}}'
+    )
+    (work / 'you.xcconfig').write_text(f'DEVELOPMENT_TEAM = {team}\nPRODUCT_BUNDLE_IDENTIFIER = {bundle}\n')
+    (work / 'resources').mkdir(exist_ok=True)
+    kind = (
+        ['-destination', 'generic/platform=iOS Simulator', 'ARCHS=arm64', 'CODE_SIGNING_ALLOWED=NO']
+        if sim
+        else ['-destination', 'generic/platform=iOS', '-allowProvisioningUpdates']
+    )
+    with step('Putting together the iPad app' + ('' if sim else ' and signing it')):
+        fill(work / 'resources')
+        run(
+            'xcodebuild',
+            '-quiet',
+            '-project',
+            ROOT / 'platform/ios/Chamber.xcodeproj',
+            '-scheme',
+            'Chamber',
+            '-configuration',
+            'Release',
+            '-derivedDataPath',
+            work / 'xcode',
+            *kind,
+            'build',
+        )
+    return work / f'xcode/Build/Products/Release-iphone{"simulator" if sim else "os"}/Chamber.app'
+
+
+def main():
+    a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    a.add_argument('copy', nargs='?', type=Path, help='the disc as a file, a drive, or a folder with the installed game')
+    a.add_argument('--for', dest='target', choices=('mac', 'ipad', 'simulator'), default='mac')
+    a.add_argument('--universal', action='store_true', help='mac: for Apple silicon and Intel in one app')
+    a.add_argument('--id', help='ipad: the bundle identifier to sign with')
+    a.add_argument('--check', action='store_true', help='let the finished game open every level, unseen, and look for trouble')
+    a.add_argument('--program', action='store_true', help='only build/mac/chamber, for tests')
+    o = a.parse_args()
+    if HOST != 'mac':
+        stop('So far this needs a Mac.')
+    start = time.time()
+    BUILD.mkdir(exist_ok=True)
+    copy = (o.copy or find_copy()).expanduser().resolve()
+    if not copy.exists():
+        stop(f'{copy} does not exist.')
+    print(f"\nChamber of Secrets, for {dict(mac='Mac', ipad='iPad', simulator='the iPad simulator')[o.target]}, from {copy.name}\n")
+    py = python()
+    unpack(copy)
+    translate(py)
+    draw(py)
+    if o.target == 'mac':
+        exe = build_mac(['arm64', 'x86_64'] if o.universal else [platform.machine()])
+        if o.program:
+            return
+        made = pack_mac(exe)
+        if o.check:
+            with step('Opening every level'):
+                run(py, ROOT / 'tests/levels.py', made / 'Contents/MacOS/chamber', made / 'Contents/Resources/game', BUILD / 'check')
+    else:
+        sim = o.target == 'simulator'
+        build_ipad(sim)
+        made = pack_ipad(o.id, sim)
+    print(f'\nDone in {(time.time() - start) / 60:.1f} minutes:\n  {made}')
+    if o.target == 'ipad':
+        print(f'\nConnect your iPad and put it there:\n  xcrun devicectl device install app --device "NAME OF YOUR IPAD" "{made}"')
+    print("\nIt holds the game's own files, so it is for you alone: please do not share it.\n")
+
+
+if __name__ == '__main__':
+    main()

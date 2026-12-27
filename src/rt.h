@@ -1,5 +1,7 @@
 // Shared by everything we wrote in place of Windows and of the game's launcher.
 #pragma once
+#include <TargetConditionals.h>
+constexpr bool PAD = TARGET_OS_IPHONE; // an iPad or iPhone
 #include "cpu.h"
 #include <initializer_list>
 #include <stdio.h>

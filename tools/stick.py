@@ -32,3 +32,40 @@ save('stick-ring.png', rgb * a[..., None] + night * (1 - a[..., None]), np.maxim
 save('medallion.png', rgb * a[..., None] + night * (1 - a[..., None]), np.maximum(a, np.clip((.9 - r) * N / 4, 0, 1) * .8), 256)
 z = np.sqrt(np.clip(1 - (r / .9) ** 2, 0, 1))
 save('stick-knob.png', gold(x / .9 * .8, y / .9 * .8, z * .8 + .2), np.clip((.9 - r) * N / 4 + .5, 0, 1), 256)
+
+# The app's icon: a golden bolt in the night sky, inside the same ring, with the butterfly at rest on it.
+from PIL import ImageDraw, ImageFilter
+big = 2048
+y, x = np.mgrid[0:big, 0:big] / (big / 2) - 1 + 1 / big
+r = np.hypot(x, y)
+sky = np.array([14, 16, 52]) + np.array([46, 62, 150]) * np.exp(-(x ** 2 * 1.3 + (y + .1) ** 2) * 2.2)[..., None]
+rng = np.random.default_rng(7)
+for sx, sy, s in zip(*rng.uniform(-.98, .98, (2, 70)), rng.uniform(.002, .006, 70)):
+    sky += np.array([190, 205, 255]) * np.exp(-((x - sx) ** 2 + (y - sy) ** 2) / s ** 2)[..., None]
+
+
+def relief(shape, soft):  # a flat shape, raised and rounded at its edges
+    m = Image.new('L', (big, big))
+    ImageDraw.Draw(m).polygon([((a + 1) * big / 2, (b + 1) * big / 2) for a, b in shape], fill=255)
+    h = np.zeros((big, big))
+    for k in (.35, 1, 2.2):
+        h += np.asarray(m.filter(ImageFilter.GaussianBlur(soft * k)), float) / 255 / 3
+    dy, dx = np.gradient(h * soft * 2.6)
+    n = np.sqrt(dx ** 2 + dy ** 2 + 1)
+    return gold(-dx / n, -dy / n, 1 / n), np.asarray(m.filter(ImageFilter.GaussianBlur(1.2)), float) / 255
+
+
+bolt = [(.20, -.74), (-.40, .10), (-.05, .10), (-.24, .76), (.42, -.14), (.05, -.14), (.36, -.74)]
+glow = Image.new('L', (big, big))
+ImageDraw.Draw(glow).polygon([((a + 1) * big / 2, (b + 1) * big / 2) for a, b in bolt], fill=255)
+sky += np.array([255, 170, 60]) * (np.asarray(glow.filter(ImageFilter.GaussianBlur(110)), float) / 255 * .55)[..., None]
+for (rgb, a) in (relief(bolt, 26), ring(.90, .05)):
+    sky = rgb * a[..., None] + sky * (1 - a[..., None])
+icon = Image.fromarray(np.clip(sky, 0, 255).astype('u1')).convert('RGBA')
+b = Image.open(art / 'butterfly.png').convert('RGBA').resize((760, 760), Image.LANCZOS).rotate(-18, Image.BICUBIC, expand=True)
+shade = Image.new('RGBA', b.size, (0, 0, 20, 0))
+shade.putalpha(b.getchannel('A').filter(ImageFilter.GaussianBlur(22)).point(lambda v: int(v * .7)))
+at = (1090, 1060)
+icon.alpha_composite(shade, (at[0] + 14, at[1] + 26))
+icon.alpha_composite(b, at)
+icon.convert('RGB').resize((1024, 1024), Image.LANCZOS).save(art / 'icon.png')

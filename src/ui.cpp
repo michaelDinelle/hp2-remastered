@@ -1,8 +1,7 @@
 #include "ui.h"
 #include "script.h"
 #include "video.h"
-#define GL_SILENCE_DEPRECATION
-#include <OpenGL/gl3.h>
+#include "gl.h"
 #include <map>
 
 extern int canvas_w, canvas_h;
@@ -24,11 +23,9 @@ static GLuint shader(GLenum kind, const char *src) {
 }
 static void start() {
     program = glCreateProgram();
-    glAttachShader(program, shader(GL_VERTEX_SHADER, R"(#version 410
-layout(location=0) in vec4 a; layout(location=1) in vec4 c; out vec2 uv; out vec4 color;
+    glAttachShader(program, shader(GL_VERTEX_SHADER, GLSL R"(layout(location=0) in vec4 a; layout(location=1) in vec4 c; out vec2 uv; out vec4 color;
 void main() { gl_Position = vec4(a.xy, 0, 1); uv = a.zw; color = c.abgr; })"));
-    glAttachShader(program, shader(GL_FRAGMENT_SHADER, R"(#version 410
-uniform sampler2D t; uniform int mode; uniform vec2 dir; in vec2 uv; in vec4 color; out vec4 o;
+    glAttachShader(program, shader(GL_FRAGMENT_SHADER, GLSL R"(uniform sampler2D t; uniform int mode; uniform vec2 dir; in vec2 uv; in vec4 color; out vec4 o;
 void main() {
     if (mode == 1) { // blur along dir
         const float w[5] = float[](.227, .195, .122, .054, .016);
@@ -168,6 +165,14 @@ void ui_frame(float x, float y, float w, float h, float alpha, bool blue) {
         for (int j = 0; j < 3; j++)
             if (i != 1 || j != 1)
                 ui_picture(p, dx[i], dy[j], dx[i + 1] - dx[i], dy[j + 1] - dy[j], c, X[i] / p.w, Y[j] / p.h, X[i + 1] / p.w, Y[j + 1] / p.h);
+}
+void ui_show(unsigned to, int x, int y, int w, int h, int all_w, int all_h) {
+    ui_begin();
+    glBindFramebuffer(GL_FRAMEBUFFER, to), glViewport(0, 0, all_w, all_h);
+    glClearColor(0, 0, 0, 1), glClear(GL_COLOR_BUFFER_BIT);
+    glViewport(x, y, w, h), glDisable(GL_BLEND);
+    quad(canvas_color, 0, 0, width, 480, 0, 1, 1, 0, ~0u, ~0u);
+    ui_end();
 }
 void ui_brightness(float v) {
     if (fabsf(v - .5f) < .02f) return;

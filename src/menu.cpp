@@ -36,7 +36,8 @@ bool menu_open() { return page != NONE; }
 static std::string art_dir() {
     const char *b = SDL_GetBasePath();
     std::string d = std::string(b ? b : "") + "art/";
-    return access(d.c_str(), R_OK) ? game_dir + "/../remaster/art/" : d;
+    if (const char *e = getenv("COS_ART")) d = e;
+    return d;
 }
 const Picture &our_picture(const char *name) {
     static std::map<std::string, Picture> known;
@@ -367,7 +368,7 @@ static void build() {
                 return std::to_string((int)(2 * atanf(k * settings.lens) * 180 / (float)M_PI + .5f)) + "\u00b0";
             }));
             rows.push_back(slide("Brightness", s.bright, 0, 1, .05f, "Until you can just make out the dark corners"));
-            rows.push_back(choice("Window", s.full, "Also with \u2318F", "Full screen", "Window"));
+            if (!PAD) rows.push_back(choice("Window", s.full, "Also with \u2318F", "Full screen", "Window"));
             rows.push_back(choice("Smooth pictures", s.sync, "Waits for the screen, so that no picture is torn"));
             rows.push_back(choice("Look", s.old_look, "As it was in 2002: 640 by 480 points, black borders and all", "Original 2002", "Remastered"));
         } else if (tab == 1) {

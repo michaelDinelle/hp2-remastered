@@ -5,8 +5,7 @@
 #include "ui.h"
 #include "menu.h"
 #include "video.h"
-#define GL_SILENCE_DEPRECATION
-#include <OpenGL/gl3.h>
+#include "gl.h"
 #include <unordered_map>
 #include <unordered_set>
 
@@ -68,13 +67,11 @@ static void start_gl() {
     if (!context) fatal("no OpenGL: %s", SDL_GetError());
     SDL_GL_SetSwapInterval(hidden ? 0 : 1);
     logf_("drawing with %s\n", glGetString(GL_RENDERER));
-    GLuint v = compile(GL_VERTEX_SHADER, R"(#version 410
-layout(location=0) in vec4 p; layout(location=1) in vec4 c; layout(location=2) in vec4 f;
+    GLuint v = compile(GL_VERTEX_SHADER, GLSL R"(layout(location=0) in vec4 p; layout(location=1) in vec4 c; layout(location=2) in vec4 f;
 layout(location=3) in vec4 a; layout(location=4) in vec4 b;
 out vec4 color, fog, ta, tb;
 void main() { gl_Position = p; color = c; fog = f; ta = a; tb = b; })");
-    GLuint f = compile(GL_FRAGMENT_SHADER, R"(#version 410
-uniform sampler2D t0, t1, t2, t3; uniform ivec4 use; // light, macro picture, fog; .w: leave out clear points
+    GLuint f = compile(GL_FRAGMENT_SHADER, GLSL R"(uniform sampler2D t0, t1, t2, t3; uniform ivec4 use; // light, macro picture, fog; .w: leave out clear points
 in vec4 color, fog, ta, tb; out vec4 o;
 void main() {
     vec4 t = texture(t0, ta.xy);
@@ -107,12 +104,15 @@ void main() {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
 }
 static void size_canvas() {
+    static const char *asked = getenv("COS_SCALE");
     if (old_look)
         scale = 1;
+    else if (asked)
+        scale = atoi(asked);
     else if (!hidden) { // as sharp as the window
         int w, h;
         SDL_GetWindowSizeInPixels(window, &w, &h);
-        scale = SDL_clamp((h + height - 1) / height, 2, 6);
+        scale = SDL_clamp(PAD ? (h + height / 2) / height : (h + height - 1) / height, 2, 6);
     }
     int w = width * scale, h = height * scale;
     if (canvas && w == canvas_w && h == canvas_h) return;
@@ -121,8 +121,11 @@ static void size_canvas() {
     glBindTexture(GL_TEXTURE_2D, canvas_color);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    GLint window_buffer; // on an iPad the one that is bound is the one that is shown
+    glGetIntegerv(GL_RENDERBUFFER_BINDING, &window_buffer);
     glBindRenderbuffer(GL_RENDERBUFFER, canvas_depth);
     glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT32F, w, h);
+    glBindRenderbuffer(GL_RENDERBUFFER, window_buffer);
     glBindFramebuffer(GL_FRAMEBUFFER, canvas);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, canvas_color, 0);
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, canvas_depth);
@@ -312,7 +315,7 @@ static void shape() {
     else if (const char *s = getenv("COS_SHAPE")) sscanf(s, "%dx%d", &w, &h);
     height = 480;
     if (old_look) return void(width = 640);
-    width = SDL_clamp((int)(480.0 * w / h + .5), 320, 1600) & ~1;
+    width = SDL_clamp((int)(480.0 * w / h + .5), 640, 1600) & ~1;
 }
 void check_shape() { // the window has another form now
     int was = width;
@@ -356,7 +359,6 @@ REPLACE(ren_Lock, (u32 o, Plane fscale, Plane fog, Plane clear, u32 flags, u32 h
     glViewport(0, 0, canvas_w, canvas_h);
     glDisable(GL_SCISSOR_TEST);
     glEnable(GL_DEPTH_TEST), glDepthFunc(GL_LEQUAL), glDepthMask(GL_TRUE);
-    if (hidden && !old_look && getenv("COS_SCALE")) scale = atoi(getenv("COS_SCALE"));
     glClearColor(clear.x, clear.y, clear.z, 1);
     glClear(GL_DEPTH_BUFFER_BIT | (flags & 1 ? GL_COLOR_BUFFER_BIT : 0));
     glUseProgram(program), glBindVertexArray(vao), glBindBuffer(GL_ARRAY_BUFFER, vbo);
@@ -377,6 +379,15 @@ bool grab_small(std::vector<u32> &to, int w, int h) {
     for (u32 &p : to) p |= 0xff000000;
     glBindFramebuffer(GL_FRAMEBUFFER, canvas);
     return true;
+}
+static GLuint screen() { // what the window shows; not 0 on an iPad
+    return PAD ? (GLuint)SDL_GetNumberProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_UIKIT_OPENGL_FRAMEBUFFER_NUMBER, 0) : 0;
+}
+void to_picture(float &x, float &y) { // from the window's points to the 480 lines
+    int w = 1, h = 1;
+    SDL_GetWindowSize(window, &w, &h);
+    float k = SDL_max((float)width / w, (float)height / h);
+    x = (x - w / 2.f) * k + width / 2.f, y = (y - h / 2.f) * k + height / 2.f;
 }
 REPLACE(ren_Unlock, (u32 o, u32 show) {
     flush();
@@ -406,10 +417,8 @@ REPLACE(ren_Unlock, (u32 o, u32 show) {
     if (!hidden) {
         int w, h;
         SDL_GetWindowSizeInPixels(window, &w, &h);
-        int vw = old_look ? SDL_min(w, h * 4 / 3) : w, vh = old_look ? vw * 3 / 4 : h;
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, canvas), glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
-        glClearColor(0, 0, 0, 1), glClear(GL_COLOR_BUFFER_BIT);
-        glBlitFramebuffer(0, 0, canvas_w, canvas_h, (w - vw) / 2, (h - vh) / 2, (w + vw) / 2, (h + vh) / 2, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+        int vw = SDL_min(w, h * width / height), vh = SDL_min(h, w * height / width); // whole, whatever form the window has
+        ui_show(screen(), (w - vw) / 2, (h - vh) / 2, vw, vh, w, h);
     }
     Unlocked u;
     SDL_GL_SwapWindow(window);
@@ -557,9 +566,12 @@ REPLACE(ren_GetStats, (u32, u32 to) { M16(to) = 0; })
 REPLACE(ren_ReadPixels, (u32, u32 to) {
     flush();
     std::vector<u32> p(canvas_w * canvas_h);
-    glReadPixels(0, 0, canvas_w, canvas_h, GL_BGRA, GL_UNSIGNED_BYTE, p.data());
+    glReadPixels(0, 0, canvas_w, canvas_h, GL_RGBA, GL_UNSIGNED_BYTE, p.data());
     for (int y = 0; y < height; y++)
-        for (int x = 0; x < width; x++) M32(to + 4 * (y * width + x)) = p[(canvas_h - 1 - y * scale) * canvas_w + x * scale];
+        for (int x = 0; x < width; x++) {
+            u32 c = p[(canvas_h - 1 - y * scale) * canvas_w + x * scale];
+            M32(to + 4 * (y * width + x)) = (c & 0xff00ff00) | (c & 255) << 16 | (c >> 16 & 255);
+        }
 })
 REPLACE(ren_GetOsSurface, (u32, u32, u32) -> u32 { return 0; })
 REPLACE(ren_PrecacheTexture, (u32, u32 info, u32 flags) { texture(info, flags); })

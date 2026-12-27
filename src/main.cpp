@@ -275,14 +275,14 @@ int main(int argc, char **argv) {
     setvbuf(stderr, nullptr, _IOLBF, 0);
     std::string where = argc > 1 ? argv[1] : "";
     if (argc < 2) { // opened as an app: the game lies next to it, the player's own files in the Library
-        std::string home = std::string(getenv("HOME")) + "/Library/Application Support/Chamber of Secrets";
+        std::string home = std::string(getenv("HOME")) + (PAD ? "/Documents" : "/Library/Application Support/Chamber of Secrets"); // there the Files app shows the saved games
         mkdir(home.c_str(), 0755);
         setenv("COS_HOME", home.c_str(), 0);
         rename((home + "/log.txt").c_str(), (home + "/log-before.txt").c_str());
         freopen((home + "/log.txt").c_str(), "w", stderr);
         setvbuf(stderr, nullptr, _IOLBF, 0);
         setenv("COS_LOG", "1", 0);
-        where = std::string(SDL_GetBasePath()) + "../../../game";
+        where = std::string(SDL_GetBasePath()) + "game";
     }
     game_dir = where;
     if (char b[4096]; realpath(where.c_str(), b)) game_dir = b;
