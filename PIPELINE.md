@@ -59,7 +59,7 @@
 
 ## 8 · Leaves the place clean
 
-- [ ] Test folders, copies and pictures gone; nothing still running; their saves unchanged
+- [x] Test folders, copies and pictures gone; nothing still running; their saves unchanged
 - [x] What this game taught that the next one could use is written into this skill
 
 ## How to keep going alone
