@@ -56,7 +56,7 @@ void make_window(int w, int h) {
         h = SDL_min(r.h * .85, r.w * .85 * 9 / 16), w = h * 16 / 9;
     }
     window = SDL_CreateWindow("Harry Potter and the Chamber of Secrets", w, h,
-                              SDL_WINDOW_OPENGL | SDL_WINDOW_HIGH_PIXEL_DENSITY | (hidden ? SDL_WINDOW_HIDDEN : SDL_WINDOW_RESIZABLE) | (PAD ? SDL_WINDOW_FULLSCREEN | SDL_WINDOW_BORDERLESS : 0));
+                              SDL_WINDOW_OPENGL | (TARGET_OS_SIMULATOR ? 0 : SDL_WINDOW_HIGH_PIXEL_DENSITY) | /* simulators paint every point on the processor */ (hidden ? SDL_WINDOW_HIDDEN : SDL_WINDOW_RESIZABLE) | (PAD ? SDL_WINDOW_FULLSCREEN | SDL_WINDOW_BORDERLESS : 0));
     if (!window) fatal("no window: %s", SDL_GetError());
     if (!PAD) SDL_StartTextInput(window); // there it would bring up the keyboard
 }
