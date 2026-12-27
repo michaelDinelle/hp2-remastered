@@ -7,6 +7,7 @@ void touch_frame();              // every picture: where things are
 void touch_draw();               // between ui_begin() and ui_end()
 // what fingers do, from user.cpp
 void play_key(int vk, bool on);
+void tap_key(int vk);
 void play_button(int which, bool on);
 void play_look(float dx, float dy);
 void play_point(float x, float y); // the pointer, in the units of ui.h

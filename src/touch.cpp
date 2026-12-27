@@ -53,7 +53,7 @@ static void press(int i, bool on) {
     if (i == B_JUMP) play_button(1, on);
     if (i == B_POTION) play_key(32, on);
     if (i == B_MAP) play_key(9, on);
-    if (i == B_MENU && !on) play_key(27, true), play_key(27, false);
+    if (i == B_MENU && !on) tap_key(27);
 }
 static void let_go(const Finger &f) {
     if (f.role == STICK) held = false, knob_x = knob_y = 0, walk(0, 0);
@@ -78,13 +78,13 @@ void touch_event(const SDL_Event &e) {
             if (menu_open()) menu_click(true);
         } else if (scene_on()) {
             role = IDLE;
-            if (on_skip(x, y)) play_key(13, true), play_key(13, false);
+            if (on_skip(x, y)) tap_key(13);
             else skip_until = now + 3500;
         } else {
             float best = 1.25f;
             if (dueling() && x < inset_left + 74 && y > 170 && y < 376) { // the three spells on the left
                 int v = '1' + (int)((y - 170) / 68.7f);
-                play_key(v, true), play_key(v, false), role = IDLE;
+                tap_key(v), role = IDLE;
             }
             for (int k = 0; k < BUTTONS && role != IDLE; k++)
                 if (float d = b[k].r > 0 ? hypotf(x - b[k].x, y - b[k].y) / b[k].r : 9; d < best && !taken(k)) best = d, role = k;

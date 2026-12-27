@@ -182,6 +182,9 @@ static void button(int which, bool on);
 static void move(double x, double y);
 static std::deque<std::pair<u64, int>> soon; // things to let go of in a moment
 static void press_for_a_moment(int which) { button(which, true), soon.push_back({now_ns() + 60000000, which}); }
+static void key(int v, bool on);
+void tap_key(int v) { key(v, true), soon.push_back({now_ns() + 90000000, 1000 + v}); } // the game looks once a picture: a key must stay down for some
+
 // The game's own menus know only the mouse: arrows carry its pointer to the next button that way, Enter presses.
 static bool in_book(int v, bool on) {
     if (menu_open() || !game_menu_open()) return false;
@@ -420,7 +423,7 @@ static void pump() {
     touch_frame();
     while (!soon.empty() && soon.front().first < now_ns()) {
         int b = soon.front().second;
-        soon.pop_front(), button(b, false);
+        soon.pop_front(), b >= 1000 ? key(b - 1000, false) : button(b, false);
     }
     SDL_Event e;
     while (window && SDL_PollEvent(&e)) switch (e.type) {
