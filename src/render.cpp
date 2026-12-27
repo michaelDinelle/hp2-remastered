@@ -1,16 +1,22 @@
 // The engine's graphics driver. It takes the place of the functions of D3DDrv.dll, whose object and settings stay.
 // What it is given: walls with their light (DrawComplexSurface), bodies (DrawTriangles) and flat pictures (DrawTile),
 // all already placed on the screen, with the distance of every point.
-#include "rt.h"
+#include "script.h"
+#include "ui.h"
 #include "video.h"
 #define GL_SILENCE_DEPRECATION
 #include <OpenGL/gl3.h>
 #include <unordered_map>
+#include <unordered_set>
 
 enum { // how a surface is drawn: Unreal's PolyFlags
     PF_Invisible = 1, PF_Masked = 2, PF_Translucent = 4, PF_Modulated = 0x40, PF_NoSmooth = 0x800,
     PF_Shade = 0x800000, PF_Highlighted = 0x10000000, PF_Fog = 0x40000000, PF_Occlude = 0x80000000u
 };
+extern int shift_x;
+extern bool grow;
+bool tiles_off();
+void wide_frame();
 struct Plane {
     float x, y, z, w;
 };
@@ -27,11 +33,14 @@ struct State {
     bool operator==(const State &) const = default;
 };
 
-static u32 device, viewport; // the engine's objects
-static int width = 640, height = 480, scale = 2;
+static u32 device; // the engine's objects
+u32 viewport;
+int width = 640, height = 480;
+static int scale = getenv("COS_SCALE") ? atoi(getenv("COS_SCALE")) : 2;
 static SDL_GLContext context;
-static GLuint program, vao, vbo, canvas, canvas_color, canvas_depth, u_use, white;
-static int canvas_w, canvas_h;
+static GLuint program, vao, vbo, canvas_depth, u_use, white;
+GLuint canvas, canvas_color;
+int canvas_w, canvas_h;
 static std::vector<Vertex> batch;
 static State now;
 static Plane flash_scale, flash_fog;
@@ -159,6 +168,33 @@ struct Texture {
 static std::unordered_map<u64, Texture> textures;
 enum { T_Texture, T_CacheID = 4, T_Pan = 0x14, T_MaxColor = 0x20, T_Format = 0x24, T_UScale = 0x28, T_VScale = 0x2c, T_USize = 0x30,
        T_VSize = 0x34, T_NumMips = 0x40, T_Palette = 0x48, T_Bits = 0x4c, T_Mips = 0x50 };
+// A page of one of the game's fonts is drawn again with real letters, four times as fine.
+static std::unordered_set<GLuint> letter_pages;
+static bool letters_for(u32 info) {
+    u32 page = M32(info), font = M32(page + 0x18), per = M32(font + 0x28), pages = M32(font + 0x2c), n = M32(font + 0x30);
+    u32 mip = M32(info + T_Mips), data = mip ? M32(mip) : 0, pal = M32(info + T_Palette);
+    int w = mip ? M32(mip + 4) : 0, h = mip ? M32(mip + 8) : 0;
+    if (!data || !pal || w * h > 1 << 20 || getenv("COS_OLD_LETTERS")) return false;
+    std::string name = name_of(font);
+    if (name == "SmallFont" || name == "MedFont") return false; // the developers' own, never seen in play
+    for (u32 i = 0; i < n && i < 256; i++) {
+        if (M32(pages + 16 * i) != page) continue;
+        std::vector<Cell> cells(SDL_min(M32(pages + 16 * i + 8), 256u));
+        memcpy(cells.data(), &M8(M32(pages + 16 * i + 4)), cells.size() * sizeof(Cell));
+        std::vector<u32> px(w * h), fine;
+        for (int k = 0; k < w * h; k++) {
+            u8 v = M8(data + k);
+            px[k] = v ? M32(pal + 4 * v) | 0xff000000 : 0;
+        }
+        if (!sharpen_page(px, w, h, i * per, cells, 4, strcasestr(name.c_str(), "tahoma"), fine)) return false;
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w * 4, h * 4, 0, GL_RGBA, GL_UNSIGNED_BYTE, fine.data());
+        glGenerateMipmap(GL_TEXTURE_2D);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 3);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR), glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        return true;
+    }
+    return false;
+}
 static GLuint texture(u32 info, u32 flags) {
     if (!info) return 0;
     bool masked = flags & PF_Masked, smooth = !(flags & PF_NoSmooth);
@@ -172,6 +208,7 @@ static GLuint texture(u32 info, u32 flags) {
     glActiveTexture(GL_TEXTURE0), glBindTexture(GL_TEXTURE_2D, t.id);
     static std::vector<u32> px;
     u32 mips = M32(info + T_NumMips), done = 0;
+    if (format == 0 && M32(info) && is_a(M32(M32(info) + 0x18), "Font") && letters_for(info)) return letter_pages.insert(t.id), t.id;
     for (u32 m = 0; m < mips; m++) {
         u32 mip = M32(info + T_Mips + 4 * m);
         if (!mip || !M32(mip)) break;
@@ -202,6 +239,10 @@ static GLuint texture(u32 info, u32 flags) {
             if (!told[format]) told[format] = true, logf_("picture format %d\n", format);
             for (u32 i = 0; i < n; i++) px[i] = 0xffff00ff;
         }
+        if (static const char *to = getenv("COS_FONTS"); to && !m && M32(info) && is_a(M32(M32(info) + 0x18), "Font")) {
+            SDL_Surface *s = SDL_CreateSurfaceFrom(w, h, SDL_PIXELFORMAT_ABGR8888, px.data(), w * 4);
+            SDL_SaveBMP(s, (to + ("/" + name_of(M32(M32(info) + 0x18)) + "-" + name_of(M32(info)) + ".bmp")).c_str()), SDL_DestroySurface(s);
+        }
         glTexImage2D(GL_TEXTURE_2D, m, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
         done++;
     }
@@ -216,6 +257,22 @@ static GLuint texture(u32 info, u32 flags) {
     else if (done > 1) glTexParameterf(GL_TEXTURE_2D, 0x84FE, 8);
     M32(info + T_Bits) &= ~0x10u;
     return t.id;
+}
+GLuint picture_of(u32 tex, int &w, int &h) { // a copy for the menus, which the game cannot throw away
+    static u32 info = gmalloc(0x100), lock = export_addr("Engine", "?Lock@UTexture@@UAEXAAUFTextureInfo@@VFTime@@HPAVURenderDevice@@@Z");
+    memset(&M8(info), 0, 0x100);
+    guest_call(lock, {info, 0, 0, 0, device}, tex);
+    GLuint id = texture(info, PF_Masked);
+    w = M32(info + T_USize), h = M32(info + T_VSize);
+    for (auto i = textures.begin(); i != textures.end(); ++i)
+        if (i->second.id == id) {
+            textures.erase(i);
+            break;
+        }
+    glBindTexture(GL_TEXTURE_2D, id);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE), glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    return id;
 }
 static float over(u32 info, int size, int scl) { return 1 / (M32(info + size) * F32(info + scl)); }
 
@@ -237,6 +294,21 @@ static Vertex point(u32 frame, float x, float y, float rz) {
     return v;
 }
 
+static void shape() {
+    int w = 16, h = 9;
+    if (window) SDL_GetWindowSize(window, &w, &h);
+    else if (const char *s = getenv("COS_SHAPE")) sscanf(s, "%dx%d", &w, &h);
+    height = 480;
+    width = SDL_clamp((int)(480.0 * w / h + .5), 320, 1600) & ~1;
+}
+void check_shape() { // the window has another form now
+    int was = width;
+    if (!device || !context) return;
+    shape();
+    if (width == was) return;
+    logf_("the window is %d wide for 480 lines\n", width);
+    guest_call(M32(M32(viewport) + 4 * 26), {0x10u, (u32)width, (u32)height, 4}, viewport);
+}
 REPLACE(ren_Init, (u32 o, u32 view, s32 x, s32 y, s32 bytes, u32 full) -> u32 {
     device = o, viewport = view;
     M32(o + 0x34) = view;
@@ -246,7 +318,7 @@ REPLACE(ren_Init, (u32 o, u32 view, s32 x, s32 y, s32 bytes, u32 full) -> u32 {
 })
 REPLACE(ren_SetRes, (u32 o, s32 x, s32 y, s32 bytes, u32 full) -> u32 {
     logf_("resolution %dx%d\n", x, y);
-    if (x > 0 && y > 0) width = x, height = y;
+    shape(); // whatever was asked for: the game thinks in 480 lines, as wide as the window
     start_gl();
     guest_call(M32(M32(viewport) + 4 * 26), {0x10u, (u32)width, (u32)height, 4}, viewport); // ResizeViewport
     size_canvas();
@@ -259,11 +331,13 @@ REPLACE(ren_Flush, (u32, u32) {
     flush();
     for (auto &[k, t] : textures) glDeleteTextures(1, &t.id);
     textures.clear();
+    letter_pages.clear();
     now = {};
 })
 REPLACE(ren_Exec, (u32 o, u32 cmd, u32 ar) -> u32 { return 0; })
 REPLACE(ren_Lock, (u32 o, Plane fscale, Plane fog, Plane clear, u32 flags, u32 hit, u32 hit_size) {
     flash_scale = fscale, flash_fog = fog;
+    wide_frame();
     size_canvas();
     glBindFramebuffer(GL_FRAMEBUFFER, canvas);
     glViewport(0, 0, canvas_w, canvas_h);
@@ -296,7 +370,7 @@ REPLACE(ren_Unlock, (u32 o, u32 show) {
     if (!hidden) {
         int w, h;
         SDL_GetWindowSizeInPixels(window, &w, &h);
-        int vw = SDL_min(w, h * width / height), vh = SDL_min(h, w * height / width);
+        int vw = w, vh = h;
         glBindFramebuffer(GL_READ_FRAMEBUFFER, canvas), glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
         glClearColor(0, 0, 0, 1), glClear(GL_COLOR_BUFFER_BIT);
         glBlitFramebuffer(0, 0, canvas_w, canvas_h, (w - vw) / 2, (h - vh) / 2, (w + vw) / 2, (h + vh) / 2, GL_COLOR_BUFFER_BIT, GL_LINEAR);
@@ -380,15 +454,36 @@ static void quad(u32 frame, float x, float y, float w, float h, float z, u32 c, 
 }
 REPLACE(ren_DrawTile, (u32 o, u32 frame, u32 info, float x, float y, float xl, float yl, float u, float v, float ul, float vl, u32 span,
                        float z, Plane color, Plane fog, u32 flags) {
+    if (tiles_off()) return;
+    float real_x = x + shift_x, real_xl = xl;
+    if (grow && shift_x > 0) {
+        if (x < 1) real_x = 0;
+        else if (x > 500) real_x = width - 128;
+        else real_x = 256, real_xl = width - 256 - 128;
+    }
+    if (shift_x > 0 && x < 1 && xl > 639) real_x = 0, real_xl = width; // made to cover the whole width
+    x = real_x, xl = real_xl;
     u32 pal = M32(info + T_Palette);
     if (pal && M8(pal + 0x203) != 0xff && !(flags & PF_Translucent)) flags |= PF_Highlighted;
     State s;
-    s.flags = flags;
     s.tex[0] = texture(info, flags);
+    if (letter_pages.count(s.tex[0]) && !(flags & (PF_Translucent | PF_Modulated))) flags = (flags & ~PF_Masked) | PF_Highlighted;
+    s.flags = flags;
     use(s);
     float us = over(info, T_USize, T_UScale), vs = over(info, T_VSize, T_VScale);
+    if (letter_pages.count(s.tex[0]) && !shift_x && !(flags & PF_Modulated)) // over the world letters need a shadow
+        quad(frame, x + 1, y + 1, xl, yl, z, 0xc0000000, u * us, v * vs, ul * us, vl * vs);
     quad(frame, x, y, xl, yl, z, flags & PF_Modulated ? ~0u : rgba(color.x, color.y, color.z, 1), u * us, v * vs, ul * us, vl * vs);
 })
+void flat(float x, float y, float w, float h, u32 color) {
+    static u32 frame = gmalloc(0x200); // one that begins at the corner
+    State s;
+    s.flags = color >> 24 == 255 ? 0 : PF_Highlighted;
+    use(s);
+    u32 a = color >> 24;
+    auto dim = [&](int k) { return ((color >> k & 255) * a / 255) << k; };
+    quad(frame, x + shift_x, y, w, h, 1, a << 24 | dim(0) | dim(8) | dim(16));
+}
 REPLACE(ren_Draw2DLine, (u32 o, u32 frame, Plane color, u32 flags, Vector a, Vector b) {
     State s;
     use(s);

@@ -3,6 +3,15 @@
 extern SDL_Window *window; // the one real window
 extern bool hidden;        // for tests: nothing on the screen, no sound
 void make_window(int w, int h);
-void window_size(int &w, int &h); // in the game's pixels
+extern int width, height;          // the game's own picture: 480 lines
+void check_shape();                // call it often: follows the window
 void screenshot(const char *path); // at the end of the next picture
 void console(const char *command); // as if typed into the engine's console
+struct View {
+    bool on = false;
+    float at[3] = {};
+    int turn[3] = {}; // up, around, tilt; 65536 is a whole turn
+    float angle = 0;
+};
+extern View view;
+extern float lens;

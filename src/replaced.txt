@@ -21,3 +21,5 @@ D3DDrv ?Exec@UD3DRenderDevice@@UAEHPBGAAVFOutputDevice@@@Z ren_Exec
 D3DDrv ?DrawComplexSurface@UD3DRenderDevice@@UAEXPAUFSceneNode@@AAUFSurfaceInfo@@AAUFSurfaceFacet@@KE@Z ren_DrawComplexSurface
 D3DDrv ?PushHit@UD3DRenderDevice@@UAEXPBEH@Z ren_PushHit
 Core ?CallFunction@UObject@@UAEXAAUFFrame@@QAXPAVUFunction@@@Z script_call
+Engine ?ComputeRenderSize@FSceneNode@@QAEXXZ frame_size
+Render ?CreateMasterFrame@URender@@UAEPAUFSceneNode@@PAVUViewport@@VFVector@@VFRotator@@PAUFScreenBounds@@@Z frame_master

@@ -1,0 +1,186 @@
+#include "ui.h"
+#include "script.h"
+#include "video.h"
+#define GL_SILENCE_DEPRECATION
+#include <OpenGL/gl3.h>
+#include <map>
+
+extern int canvas_w, canvas_h;
+extern GLuint canvas, canvas_color;
+GLuint picture_of(u32 texture, int &w, int &h); // render.cpp
+
+static GLuint program, vao, vbo, u_mode, blur_fbo, blur_tex[2];
+struct Corner {
+    float x, y, u, v;
+    u32 c;
+};
+static GLuint shader(GLenum kind, const char *src) {
+    GLuint s = glCreateShader(kind);
+    glShaderSource(s, 1, &src, nullptr), glCompileShader(s);
+    GLint ok;
+    glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
+    if (!ok) fatal("menu shader");
+    return s;
+}
+static void start() {
+    program = glCreateProgram();
+    glAttachShader(program, shader(GL_VERTEX_SHADER, R"(#version 410
+layout(location=0) in vec4 a; layout(location=1) in vec4 c; out vec2 uv; out vec4 color;
+void main() { gl_Position = vec4(a.xy, 0, 1); uv = a.zw; color = c.abgr; })"));
+    glAttachShader(program, shader(GL_FRAGMENT_SHADER, R"(#version 410
+uniform sampler2D t; uniform int mode; uniform vec2 dir; in vec2 uv; in vec4 color; out vec4 o;
+void main() {
+    if (mode == 1) { // blur along dir
+        const float w[5] = float[](.227, .195, .122, .054, .016);
+        o = texture(t, uv) * w[0];
+        for (int i = 1; i < 5; i++) o += (texture(t, uv + dir * float(i)) + texture(t, uv - dir * float(i))) * w[i];
+        return;
+    }
+    o = texture(t, uv) * color;
+})"));
+    glLinkProgram(program), glUseProgram(program);
+    glUniform1i(glGetUniformLocation(program, "t"), 0);
+    u_mode = glGetUniformLocation(program, "mode");
+    glGenVertexArrays(1, &vao), glBindVertexArray(vao), glGenBuffers(1, &vbo), glBindBuffer(GL_ARRAY_BUFFER, vbo);
+    glEnableVertexAttribArray(0), glVertexAttribPointer(0, 4, GL_FLOAT, 0, sizeof(Corner), nullptr);
+    glEnableVertexAttribArray(1), glVertexAttribPointer(1, 4, GL_UNSIGNED_BYTE, 1, sizeof(Corner), (void *)16);
+}
+void ui_begin() {
+    if (!program) start();
+    glBindFramebuffer(GL_FRAMEBUFFER, canvas), glViewport(0, 0, canvas_w, canvas_h);
+    glUseProgram(program), glBindVertexArray(vao), glBindBuffer(GL_ARRAY_BUFFER, vbo);
+    glDisable(GL_DEPTH_TEST), glDepthMask(GL_FALSE), glEnable(GL_BLEND);
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE);
+    glActiveTexture(GL_TEXTURE0), glUniform1i(u_mode, 0);
+}
+void ui_end() { glEnable(GL_DEPTH_TEST), glDepthMask(GL_TRUE); }
+static void quad(GLuint tex, float x, float y, float w, float h, float u0, float v0, float u1, float v1, Color a, Color b) {
+    auto X = [](float v) { return v * 2 / width - 1; };
+    auto Y = [](float v) { return 1 - v * 2 / 480; };
+    Corner q[4] = {{X(x), Y(y), u0, v0, a}, {X(x + w), Y(y), u1, v0, a}, {X(x), Y(y + h), u0, v1, b}, {X(x + w), Y(y + h), u1, v1, b}};
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glBufferData(GL_ARRAY_BUFFER, sizeof q, q, GL_STREAM_DRAW);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+}
+Picture make_picture(const void *rgba, int w, int h, bool sharp) {
+    Picture p = {0, w, h};
+    glGenTextures(1, &p.id), glActiveTexture(GL_TEXTURE0), glBindTexture(GL_TEXTURE_2D, p.id);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    if (!sharp) glGenerateMipmap(GL_TEXTURE_2D);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, sharp ? GL_LINEAR : GL_LINEAR_MIPMAP_LINEAR), glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE), glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    return p;
+}
+void drop_picture(Picture &p) {
+    if (p.id) glDeleteTextures(1, &p.id);
+    p = {};
+}
+const Picture &picture(const char *name) {
+    static std::map<std::string, Picture> known;
+    auto [i, fresh] = known.try_emplace(name);
+    if (fresh) {
+        static u32 cls = guest_call(export_addr("Engine", "?StaticClass@UTexture@@SAPAVUClass@@XZ"), {});
+        static u32 load = export_addr("Core", "?StaticLoadObject@UObject@@SAPAV1@PAVUClass@@PAV1@PBG2KPAVUPackageMap@@@Z");
+        u32 n = gwide(name), o = guest_call(load, {cls, 0, n, 0, 2, 0});
+        gfree(n);
+        if (o) i->second.id = picture_of(o, i->second.w, i->second.h);
+        if (!i->second.id) logf_("no picture %s\n", name);
+    }
+    return i->second;
+}
+void ui_picture(const Picture &p, float x, float y, float w, float h, Color c, float u0, float v0, float u1, float v1) {
+    if (p.id) quad(p.id, x, y, w, h, u0, v0, u1, v1, c, c);
+}
+void ui_rect(float x, float y, float w, float h, Color a, Color b) {
+    static Picture white = [] { u32 one = ~0u; return make_picture(&one, 1, 1, true); }();
+    quad(white.id, x, y, w, h, 0, 0, 1, 1, a, b);
+}
+struct Line {
+    Picture p;
+    float advance, ascent, by;
+    u32 used;
+};
+static std::map<std::pair<std::string, int>, Line> lines;
+static const Line &line(const std::string &s, float size, int style) {
+    static u32 now;
+    float by = canvas_h / 480.f;
+    int px = (int)(size * by + .5f);
+    auto [i, fresh] = lines.try_emplace({s, px * 8 + style});
+    if (fresh) {
+        if (lines.size() > 600)
+            for (auto j = lines.begin(); j != lines.end();) j->second.used + 300 < now && j != i ? (drop_picture(j->second.p), j = lines.erase(j)) : ++j;
+        std::vector<u32> b;
+        int w, h;
+        Line &l = i->second;
+        draw_letters(s, style, (float)px, b, w, h, l.advance, l.ascent);
+        l.p = make_picture(b.data(), w, h, true), l.by = by;
+    }
+    i->second.used = now++;
+    return i->second;
+}
+float text_width(const std::string &s, float size, int style) {
+    if (s.empty()) return 0;
+    const Line &l = line(s, size, style);
+    return l.advance / l.by;
+}
+float ui_text(const std::string &s, float size, float x, float y, int align, Color top, Color bottom, int style) {
+    if (s.empty()) return 0;
+    const Line &l = line(s, size, style);
+    float w = l.advance / l.by, pad = (l.p.w - l.advance) / 2 / l.by, h = l.p.h / l.by;
+    x -= align == CENTER ? w / 2 : align == RIGHT ? w : 0;
+    if (!bottom) bottom = top;
+    Color shade = 0x000000ff & top;
+    float d = SDL_max(size * .045f, .5f);
+    x = roundf(x * l.by) / l.by, y = roundf(y * l.by) / l.by;
+    quad(l.p.id, x - pad + d, y - l.ascent / l.by + d, l.p.w / l.by, h, 0, 0, 1, 1, shade, shade);
+    quad(l.p.id, x - pad, y - l.ascent / l.by, l.p.w / l.by, h, 0, 0, 1, 1, top, bottom);
+    return w;
+}
+std::vector<std::string> wrap(const std::string &s, float size, float w, int style) {
+    std::vector<std::string> o;
+    std::string l;
+    for (size_t i = 0; i <= s.size();) {
+        size_t e = s.find(' ', i);
+        if (e == s.npos) e = s.size();
+        std::string word = s.substr(i, e - i), t = l.empty() ? word : l + " " + word;
+        if (!l.empty() && text_width(t, size, style) > w) o.push_back(l), l = word;
+        else l = t;
+        i = e + 1;
+    }
+    if (!l.empty()) o.push_back(l);
+    return o;
+}
+void ui_frame(float x, float y, float w, float h, float alpha, bool blue) {
+    // HP2confirmload: a wooden frame of 244 x 124 with the night sky inside
+    const Picture &p = picture("HP2_Menu.Icons.HP2confirmload");
+    Color c = 0xffffff00 | (u32)(alpha * 255);
+    const float X[] = {0, 16, 218, 234}, Y[] = {0, 16, 101, 117};
+    float b = 13, dx[] = {x, x + b, x + w - b, x + w}, dy[] = {y, y + b, y + h - b, y + h};
+    if (blue) ui_rect(x + 4, y + 4, w - 8, h - 8, 0x2a3160ff & c, 0x1c2148ff & c);
+    for (int i = 0; i < 3; i++)
+        for (int j = 0; j < 3; j++)
+            if (!blue || i != 1 || j != 1)
+                ui_picture(p, dx[i], dy[j], dx[i + 1] - dx[i], dy[j + 1] - dy[j], c, X[i] / p.w, Y[j] / p.h, X[i + 1] / p.w, Y[j + 1] / p.h);
+}
+void ui_blur(float k) {
+    if (k <= 0) return;
+    int w = canvas_w / 4, h = canvas_h / 4;
+    static int bw, bh;
+    if (!blur_fbo) glGenFramebuffers(1, &blur_fbo), glGenTextures(2, blur_tex);
+    if (bw != w || bh != h)
+        for (GLuint t : blur_tex) {
+            glBindTexture(GL_TEXTURE_2D, t), glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, bw = w, bh = h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+            for (GLenum e : {GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER}) glTexParameteri(GL_TEXTURE_2D, e, GL_LINEAR);
+            for (GLenum e : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T}) glTexParameteri(GL_TEXTURE_2D, e, GL_CLAMP_TO_EDGE);
+        }
+    GLuint d = glGetUniformLocation(program, "dir");
+    glDisable(GL_BLEND), glViewport(0, 0, w, h), glBindFramebuffer(GL_FRAMEBUFFER, blur_fbo), glUniform1i(u_mode, 1);
+    for (int i = 0; i < 4; i++) {
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, blur_tex[i & 1], 0);
+        i & 1 ? glUniform2f(d, 0, 1.4f / h) : glUniform2f(d, 1.4f / w, 0);
+        quad(i ? blur_tex[!(i & 1)] : canvas_color, 0, 0, width, 480, 0, 1, 1, 0, ~0u, ~0u);
+    }
+    ui_begin();
+    Color c = 0xb0b0c000 | (u32)(k * 255);
+    quad(blur_tex[1], 0, 0, width, 480, 0, 1, 1, 0, c, c);
+}

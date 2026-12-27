@@ -1,6 +1,7 @@
 // Our own launcher. The game's was the only part behind copy protection, and is neither used nor needed: it gave the
 // engine memory, a log, files and settings, created it, and called it for every picture. The interfaces are Unreal's.
-#include "rt.h"
+#include "script.h"
+#include "video.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <dirent.h>
@@ -9,6 +10,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+void init_wide();
 bool pump_messages(); // user.cpp: false when the player wants to leave
 
 static u32 core(const char *n) {
@@ -440,12 +442,13 @@ static u32 make_config() {
 static void set(const char *lib, const char *name, u32 v) {
     if (u32 a = export_addr(lib, name)) M32(a) = v;
 }
-static u32 the_engine;
-void console(const char *command) {
-    u32 text = gwide(command);
-    // Exec belongs to the second of the engine's two tables of functions
-    guest_call(export_addr("Engine", "?Exec@UGameEngine@@UAEHPBGAAVFOutputDevice@@@Z"), {text, M32(core("?GLog@@3PAVFOutputDevice@@A"))}, the_engine + 0x28);
-    gfree(text);
+void console(const char *command) { // as if typed in: the game's own commands and the engine's
+    static u32 table = export_addr("WinDrv", "??_7UWindowsViewport@@6BFExec@@@"), exec = export_addr("WinDrv", "?Exec@UWindowsViewport@@UAEHPBGAAVFOutputDevice@@@Z");
+    u32 at = 0x28;
+    while (at < 0x40 && M32(viewport + at) != table) at += 4;
+    u32 line = gwide(command);
+    guest_call(exec, {line, M32(core("?GLog@@3PAVFOutputDevice@@A"))}, viewport + at);
+    gfree(line);
 }
 void launch(const std::string &command_line) {
     for (const char *l : {"Core", "Engine", "Window"}) load_library(l);
@@ -471,9 +474,9 @@ void launch(const std::string &command_line) {
     u32 outer = guest_call(core("?GetTransientPackage@UObject@@SAPAVUPackage@@XZ"), {});
     u32 engine = guest_call(core("?StaticConstructObject@UObject@@SAPAV1@PAVUClass@@PAV1@VFName@@K1PAVFOutputDevice@@@Z"),
                             {cls, outer, 0, 0, 0, M32(core("?GError@@3PAVFOutputDeviceError@@A"))});
-    the_engine = engine;
     guest_call(export_addr("Engine", "?Init@UGameEngine@@UAEXXZ"), {}, engine);
     logf_("the engine runs\n");
+    init_wide();
 
     set("Core", "?GIsRunning@@3HA", 1);
     u32 stop = core("?GIsRequestingExit@@3HA"), tick = export_addr("Engine", "?Tick@UGameEngine@@UAEXM@Z");

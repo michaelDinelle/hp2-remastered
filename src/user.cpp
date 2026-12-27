@@ -1,6 +1,7 @@
 // USER32.dll and GDI32.dll: only what the engine's one window needs. SDL has the real window, keyboard and mouse.
 #include "rt.h"
 #include "video.h"
+#include "script.h"
 #include <deque>
 #include <map>
 #include <utility>
@@ -45,21 +46,15 @@ void make_window(int w, int h) {
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 1);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG);
+    w = 1280, h = 720;
+    if (const char *s = getenv("COS_SHAPE")) sscanf(s, "%dx%d", &w, &h);
+    else if (SDL_Rect r; !hidden && SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &r)) { // a wide window, most of the screen
+        h = SDL_min(r.h * .85, r.w * .85 * 9 / 16), w = h * 16 / 9;
+    }
     window = SDL_CreateWindow("Harry Potter and the Chamber of Secrets", w, h,
                               SDL_WINDOW_OPENGL | SDL_WINDOW_HIGH_PIXEL_DENSITY | (hidden ? SDL_WINDOW_HIDDEN : SDL_WINDOW_RESIZABLE));
     if (!window) fatal("no window: %s", SDL_GetError());
     SDL_StartTextInput(window);
-}
-static void fit_window(int w, int h) { // small pictures of 2002 in a window for today's screens
-    SDL_Rect r = {0, 0, 1280, 960};
-    SDL_GetDisplayUsableBounds(SDL_GetDisplayForWindow(window), &r);
-    float k = SDL_min(r.w * .85f / w, r.h * .85f / h);
-    SDL_SetWindowSize(window, (int)(w * k), (int)(h * k));
-    SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
-}
-void window_size(int &w, int &h) {
-    Wnd &m = wnds[main_wnd];
-    w = m.w, h = m.h;
 }
 
 static u32 create(u32 ex, u32 cls, u32 title, u32 style, s32 x, s32 y, s32 w, s32 h, u32 parent, u32 menu, u32 inst, u32 param) {
@@ -86,8 +81,6 @@ static void place(u32 h, int x, int y, int w, int ht, bool move, bool size) {
     bool changed = size && (n.w != w || n.h != ht);
     if (size) n.w = w, n.h = ht;
     if (changed) {
-        if (h == main_wnd && !hidden && !(SDL_GetWindowFlags(window) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MAXIMIZED)))
-            fit_window(w, ht);
         send(h, WM_SIZE, 0, pack(w, ht));
     }
 }
@@ -222,6 +215,24 @@ static void script() {
         else if (!strcmp(c, "at")) move(x, y);
         else if (!strcmp(c, "text")) for (; *a; a++) post(focus, WM_CHAR, *a, 1);
         else if (!strcmp(c, "exec")) console(a);
+        else if (!strcmp(c, "run")) run(player(), a);
+        else if (!strcmp(c, "cam")) view.on = sscanf(a, "%f %f %f %d %d %f", &view.at[0], &view.at[1], &view.at[2], &view.turn[0], &view.turn[1], &view.angle) > 2;
+        else if (!strcmp(c, "where")) {
+            u32 p = var(player(), "Location"), r = var(player(), "Rotation");
+            logf_("harry at %.0f %.0f %.0f turned %d %d\n", F32(p), F32(p + 4), F32(p + 8), M32(r), (s16)M32(r + 4));
+        }
+        else if (!strcmp(c, "list")) each_object([&](u32 o) { if (is_a(o, a)) logf_("%s %s\n", name_of(class_of(o)).c_str(), name_of(o).c_str()); });
+        else if (!strcmp(c, "fonts")) each_object([&](u32 o) {
+            if (!is_a(o, "Font")) return;
+            logf_("%s:", name_of(o).c_str());
+            for (u32 i = 0x28; i < 0x48; i += 4) logf_(" %x", M32(o + i));
+            u32 pages = M32(o + 0x2c), n = M32(o + 0x30);
+            for (u32 p = 0; p < n && p < 9; p++) {
+                u32 t = M32(pages + 16 * p), chars = M32(pages + 16 * p + 4), k = M32(pages + 16 * p + 8);
+                logf_("\n   page %d texture %s %dx%d, %d letters; A at %d,%d %dx%d", p, name_of(t).c_str(), num(t, "USize"), num(t, "VSize"), k, M32(chars + 65 * 16), M32(chars + 65 * 16 + 4), M32(chars + 65 * 16 + 8), M32(chars + 65 * 16 + 12));
+            }
+            logf_("\n");
+        });
         else if (!strcmp(c, "shot")) screenshot(a);
         else if (!strcmp(c, "quit")) leaving = true;
     }
@@ -229,6 +240,7 @@ static void script() {
 
 static void pump() {
     script();
+    check_shape();
     SDL_Event e;
     while (window && SDL_PollEvent(&e)) switch (e.type) {
         case SDL_EVENT_QUIT:
@@ -245,8 +257,7 @@ static void pump() {
             for (char16_t c : utf16(e.text.text)) post(focus, WM_CHAR, c, 1);
             break;
         case SDL_EVENT_MOUSE_MOTION: {
-            int w, h, ww = 1, wh = 1;
-            window_size(w, h);
+            int w = width, h = height, ww = 1, wh = 1;
             SDL_GetWindowSize(window, &ww, &wh);
             if (SDL_GetWindowRelativeMouseMode(window)) move(mouse_x + e.motion.xrel, mouse_y + e.motion.yrel);
             else move(e.motion.x * w / ww, e.motion.y * h / wh);
@@ -337,7 +348,7 @@ void init_user() {
         bool was = wnds[h].visible;
         wnds[h].visible = how != 0;
         if (h == main_wnd && how) {
-            if (!hidden) fit_window(wnds[h].w, wnds[h].h), SDL_ShowWindow(window), SDL_RaiseWindow(window);
+            if (!hidden) SDL_ShowWindow(window), SDL_RaiseWindow(window);
             if (!was) take_focus(h);
         }
         return was;
