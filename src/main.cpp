@@ -10,6 +10,7 @@
 #include <stdarg.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 thread_local Ctx *cur;
@@ -30,6 +31,15 @@ void logf_(const char *fmt, ...) {
 void quit(int code) {
     fflush(nullptr);
     _exit(code);
+}
+static std::string log_file; // of the app; tests write to the terminal
+static void keep_report() {  // the log of a game that ended badly stays, next to the saved games
+    if (log_file.empty()) return;
+    fflush(nullptr);
+    char when[64];
+    time_t t = time(nullptr);
+    strftime(when, sizeof when, "/crash %Y-%m-%d %H.%M.%S.txt", localtime(&t));
+    link(log_file.c_str(), (log_file.substr(0, log_file.rfind('/')) + when).c_str());
 }
 static void backtrace_guest() {
     void *at[64];
@@ -54,12 +64,14 @@ void fatal(const char *fmt, ...) {
     fprintf(stderr, "\n");
     va_end(a);
     backtrace_guest();
+    keep_report();
     quit(3);
 }
 static void on_crash(int sig, siginfo_t *si, void *) {
     signal(sig, SIG_DFL);
     fprintf(stderr, "crash: signal %d, game address %#llx\n", sig, (unsigned long long)si->si_addr - MB);
     backtrace_guest();
+    keep_report();
     quit(4);
 }
 void bad_insn(Ctx *c, u32 addr) { fatal("untranslated or invalid instruction at %#x", addr); }
@@ -279,7 +291,8 @@ int main(int argc, char **argv) {
         mkdir(home.c_str(), 0755);
         setenv("COS_HOME", home.c_str(), 0);
         rename((home + "/log.txt").c_str(), (home + "/log-before.txt").c_str());
-        freopen((home + "/log.txt").c_str(), "w", stderr);
+        log_file = home + "/log.txt";
+        freopen(log_file.c_str(), "w", stderr);
         setvbuf(stderr, nullptr, _IOLBF, 0);
         setenv("COS_LOG", "1", 0);
         where = std::string(SDL_GetBasePath()) + "game";

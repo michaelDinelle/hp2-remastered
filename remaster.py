@@ -118,7 +118,8 @@ def clone(a, b):
 def from_disc(disc, tmp, to):
     """InstallShield keeps the files in cabinets, in groups without names: each is known by what lies in it."""
     need('unshield')
-    cabinet = next((f for f in sorted(disc.rglob('*')) if f.name.lower() == 'data1.cab'), None) or stop(f'There is no game in {disc}.')
+    cabinets = [f for f in disc.rglob('*') if f.name.lower() == 'data1.cab'] or stop(f'There is no game in {disc}.')
+    cabinet = max(cabinets, key=lambda c: sum(f.stat().st_size for f in c.parent.iterdir() if f.suffix.lower() == '.cab'))  # others hold small extras
     run('unshield', '-d', tmp / 'groups', 'x', cabinet)
     for d in sorted((tmp / 'groups').iterdir()):
         kinds = {f.suffix.lower() for f in d.iterdir()} if d.is_dir() else set()
