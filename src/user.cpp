@@ -2,7 +2,9 @@
 #include "rt.h"
 #include "video.h"
 #include "script.h"
+#include "menu.h"
 #include <deque>
+#include <functional>
 #include <map>
 #include <utility>
 
@@ -41,7 +43,7 @@ static u32 pack(int a, int b) { return (u16)a | (u32)(u16)b << 16; }
 void make_window(int w, int h) {
     if (window) return;
     if (hidden) SDL_SetHint(SDL_HINT_MAC_BACKGROUND_APP, "1");
-    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) fatal("no video: %s", SDL_GetError());
+    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_GAMEPAD)) fatal("no video: %s", SDL_GetError());
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 4);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 1);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
@@ -158,19 +160,82 @@ static int vk(SDL_Scancode s) {
     }
 }
 static u32 buttons() { return (down[1] ? 1 : 0) | (down[2] ? 2 : 0) | (down[4] ? 16 : 0); }
+void leave() { leaving = true; }
+static bool to_menu(int v, bool on) {
+    if (!menu_open()) return false;
+    if (!on) return true;
+    if (menu_grab(v)) return true;
+    static const int keys[][2] = {{38, M_UP}, {40, M_DOWN}, {37, M_LEFT}, {39, M_RIGHT}, {'W', M_UP}, {'S', M_DOWN}, {'A', M_LEFT}, {'D', M_RIGHT},
+                                  {13, M_OK}, {32, M_OK}, {27, M_BACK}, {8, M_BACK}, {9, M_NEXT}, {'E', M_NEXT}, {'Q', M_PREV}, {33, M_PREV}, {34, M_NEXT}};
+    for (auto &k : keys)
+        if (k[0] == v) menu_press((MenuKey)k[1]);
+    return true;
+}
+bool game_menu_open() { return flag(book(), "bIsOpen"); }
+static void button(int which, bool on);
+static void move(double x, double y);
+static std::deque<std::pair<u64, int>> soon; // things to let go of in a moment
+static void press_for_a_moment(int which) { button(which, true), soon.push_back({now_ns() + 60000000, which}); }
+// The game's own menus know only the mouse: arrows carry its pointer to the next button that way, Enter presses.
+static bool in_book(int v, bool on) {
+    if (menu_open() || !game_menu_open()) return false;
+    static const int ways[][3] = {{38, 0, -1}, {40, 0, 1}, {37, -1, 0}, {39, 1, 0}, {'W', 0, -1}, {'S', 0, 1}, {'A', -1, 0}, {'D', 1, 0}};
+    if (v == 13 || v == 32) return on ? press_for_a_moment(0), true : true;
+    for (auto &w : ways) {
+        if (w[0] != v) continue;
+        if (!on) return true;
+        struct Spot {
+            float x, y;
+        };
+        std::vector<Spot> spots;
+        u32 root = obj(console(), "Root"), only = 0;
+        std::function<void(u32, float, float, bool)> look = [&](u32 p, float x, float y, bool in) {
+            for (u32 c = obj(p, "FirstChildWindow"); c; c = obj(c, "NextSiblingWindow")) {
+                if (!flag(c, "bWindowVisible")) continue;
+                float cx = x + real(c, "WinLeft"), cy = y + real(c, "WinTop"), cw = real(c, "WinWidth"), ch = real(c, "WinHeight");
+                bool box = is_a(c, "HPMessageBox");
+                if (box && !only) only = c, spots.clear();
+                if ((in || box) == (only != 0) && (is_a(c, "UWindowButton") || is_a(c, "HPMenuOptionCombo") || is_a(c, "UWindowHSliderControl") || is_a(c, "UWindowCheckbox")) && cw > 8 && cw < 400)
+                    spots.push_back({cx + cw / 2, cy + ch / 2});
+                look(c, cx, cy, in || box);
+            }
+        };
+        look(root, (width - 640) / 2.f, 0, false);
+        float best = 1e9, bx = 0, by = 0;
+        bool among = !only; // a question has just appeared: go to it, from wherever the pointer is
+        for (Spot &s : spots) among |= fabsf(s.x - (float)mouse_x) < 40 && fabsf(s.y - (float)mouse_y) < 14;
+        if (!among && !spots.empty()) return move(spots.back().x, spots.back().y), true;
+        for (Spot &s : spots) {
+            float dx = s.x - (float)mouse_x, dy = s.y - (float)mouse_y, along = dx * w[1] + dy * w[2], across = fabsf(dx * w[2]) + fabsf(dy * w[1]);
+            if (along < 6) continue;
+            if (float d = along + across * 2.2f; d < best) best = d, bx = s.x, by = s.y;
+        }
+        if (best < 1e9) move(bx, by);
+        return true;
+    }
+    return false;
+}
 static void key(int v, bool on) {
-    if (!v) return;
+    if (!v || ((to_menu(v, on) || in_book(v, on)) && !down[v])) return;
     bool was = down[v];
     down[v] = on;
     if (on || was) post(focus, on ? WM_KEYDOWN : WM_KEYUP, v, on ? 1 | (was ? 1u << 30 : 0) : 0xc0000001);
 }
 static void button(int which, bool on) { // 0 left, 1 right, 2 middle
+    if (menu_open()) {
+        static const int g[] = {1, 2, 4};
+        if (on && menu_grab(g[which])) return;
+        if (which == 0) menu_click(on);
+        if (which == 1 && on) menu_press(M_BACK);
+        if (on || !down[g[which]]) return;
+    }
     static const int v[] = {1, 2, 4}, m[] = {WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN};
     down[v[which]] = on;
     post(main_wnd, m[which] + !on, buttons(), pack((int)mouse_x, (int)mouse_y));
 }
 static void move(double x, double y) {
     mouse_x = x, mouse_y = y;
+    if (menu_open()) return menu_pointer((float)x, (float)y);
     if (!queue.empty() && queue.back().msg == WM_MOUSEMOVE) queue.pop_back();
     post(main_wnd, WM_MOUSEMOVE, buttons(), pack((int)mouse_x, (int)mouse_y));
 }
@@ -238,9 +303,61 @@ static void script() {
     }
 }
 
+// A controller plays the keys and the mouse.
+static SDL_Gamepad *pad;
+static void pad_button(int b, bool on) {
+    bool menu = menu_open() || game_menu_open();
+    switch (b) {
+    case SDL_GAMEPAD_BUTTON_DPAD_UP: return key(38, on);
+    case SDL_GAMEPAD_BUTTON_DPAD_DOWN: return key(40, on);
+    case SDL_GAMEPAD_BUTTON_DPAD_LEFT: return key(37, on);
+    case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: return key(39, on);
+    case SDL_GAMEPAD_BUTTON_SOUTH: return menu ? key(13, on) : button(1, on); // jump
+    case SDL_GAMEPAD_BUTTON_EAST: return key(menu ? 27 : 13, on);              // back, or skip a scene
+    case SDL_GAMEPAD_BUTTON_WEST: return button(0, on);                        // cast
+    case SDL_GAMEPAD_BUTTON_NORTH: return key(32, on);                         // potion
+    case SDL_GAMEPAD_BUTTON_START: return key(27, on);
+    case SDL_GAMEPAD_BUTTON_BACK: return key(9, on); // map
+    case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: return menu_open() ? key('Q', on) : key(32, on);
+    case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: return menu_open() ? key('E', on) : button(0, on);
+    }
+}
+static void pad_sticks() {
+    if (!pad) return;
+    static u64 last = now_ns();
+    static bool held[4], trigger;
+    float dt = SDL_min((now_ns() - last) / 1e9f, .05f);
+    last = now_ns();
+    auto axis = [](SDL_GamepadAxis a) { float v = SDL_GetGamepadAxis(pad, a) / 32767.f; return fabsf(v) < .18f ? 0 : (v - copysignf(.18f, v)) / .82f; };
+    float x = axis(SDL_GAMEPAD_AXIS_LEFTX), y = axis(SDL_GAMEPAD_AXIS_LEFTY), u = axis(SDL_GAMEPAD_AXIS_RIGHTX), v = axis(SDL_GAMEPAD_AXIS_RIGHTY);
+    bool want[4] = {y < -.35f, y > .35f, x < -.35f, x > .35f};
+    static const int keys[] = {'W', 'S', 'A', 'D'};
+    for (int i = 0; i < 4; i++)
+        if (want[i] != held[i]) key(keys[i], held[i] = want[i]);
+    if (bool t = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 9000; t != trigger) button(0, trigger = t);
+    if ((u || v) && !menu_open()) move(mouse_x + u * fabsf(u) * 900 * dt, mouse_y + v * fabsf(v) * 600 * dt);
+}
+static void mouse_mode() { // the pointer belongs to Harry's eyes while he walks, and to the player in every menu
+    static int was = -1;
+    if (hidden || !window) return;
+    int want = menu_open() ? 0 : game_menu_open() ? 1 : capture ? 2 : 0;
+    if (want == was) return;
+    was = want;
+    SDL_SetWindowRelativeMouseMode(window, want == 2);
+    want ? SDL_HideCursor() : SDL_ShowCursor(); // the game's menus have a wand for a pointer
+}
+static bool away;
+bool asleep() { return away; } // another window is in front: the game stands still
+
 static void pump() {
     script();
     check_shape();
+    mouse_mode();
+    pad_sticks();
+    while (!soon.empty() && soon.front().first < now_ns()) {
+        int b = soon.front().second;
+        soon.pop_front(), button(b, false);
+    }
     SDL_Event e;
     while (window && SDL_PollEvent(&e)) switch (e.type) {
         case SDL_EVENT_QUIT:
@@ -268,9 +385,23 @@ static void pump() {
             if (e.button.button <= 3) button(e.button.button == 1 ? 0 : e.button.button == 3 ? 1 : 2, e.button.down);
             break;
         case SDL_EVENT_MOUSE_WHEEL:
+            if (menu_open()) {
+                menu_wheel(e.wheel.y);
+                break;
+            }
             post(main_wnd, WM_MOUSEWHEEL, (u32)((int)(e.wheel.y * 120) << 16), pack((int)mouse_x, (int)mouse_y));
             break;
+        case SDL_EVENT_GAMEPAD_ADDED:
+            if (!pad) pad = SDL_OpenGamepad(e.gdevice.which), logf_("controller: %s\n", SDL_GetGamepadName(pad));
+            break;
+        case SDL_EVENT_GAMEPAD_REMOVED:
+            if (pad && SDL_GetGamepadID(pad) == e.gdevice.which) SDL_CloseGamepad(pad), pad = nullptr;
+            break;
+        case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+        case SDL_EVENT_GAMEPAD_BUTTON_UP: pad_button(e.gbutton.button, e.gbutton.down); break;
+        case SDL_EVENT_WINDOW_FOCUS_GAINED: away = false; break;
         case SDL_EVENT_WINDOW_FOCUS_LOST:
+            away = !hidden;
             for (int v = 1; v < 256; v++)
                 if (down[v]) v < 5 ? button(v == 1 ? 0 : v == 2 ? 1 : 2, false) : key(v, false);
             break;
@@ -388,11 +519,9 @@ void init_user() {
     STD("SetForegroundWindow", (u32 h) -> u32 { return take_focus(h), 1; });
     STD("GetForegroundWindow", () { return focus; });
     STD("SetCapture", (u32 h) {
-        if (!hidden && window) SDL_SetWindowRelativeMouseMode(window, true);
         return std::exchange(capture, h);
     });
     STD("ReleaseCapture", () -> u32 {
-        if (!hidden && window) SDL_SetWindowRelativeMouseMode(window, false);
         return capture = 0, 1;
     });
     STD("GetCapture", () { return capture; });
@@ -400,7 +529,6 @@ void init_user() {
     STD("ShowCursor", (u32 on) -> u32 {
         static int n = 0;
         n += on ? 1 : -1;
-        if (window && !hidden) n >= 0 ? SDL_ShowCursor() : SDL_HideCursor();
         return n;
     });
     STD("SetCursor", (u32) -> u32 { return 0; });

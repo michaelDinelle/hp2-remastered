@@ -14,4 +14,7 @@ struct View {
     float angle = 0;
 };
 extern View view;
+void original_look(bool on);
+extern bool old_look;
+bool game_menu_open(); // the game's own book of menus
 extern float lens;

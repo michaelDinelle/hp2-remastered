@@ -3,6 +3,7 @@
 // all already placed on the screen, with the distance of every point.
 #include "script.h"
 #include "ui.h"
+#include "menu.h"
 #include "video.h"
 #define GL_SILENCE_DEPRECATION
 #include <OpenGL/gl3.h>
@@ -16,6 +17,7 @@ enum { // how a surface is drawn: Unreal's PolyFlags
 extern int shift_x;
 extern bool grow;
 bool tiles_off();
+void menu_tick();
 void wide_frame();
 struct Plane {
     float x, y, z, w;
@@ -105,7 +107,9 @@ void main() {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
 }
 static void size_canvas() {
-    if (!hidden) { // as sharp as the window
+    if (old_look)
+        scale = 1;
+    else if (!hidden) { // as sharp as the window
         int w, h;
         SDL_GetWindowSizeInPixels(window, &w, &h);
         scale = SDL_clamp((h + height - 1) / height, 2, 6);
@@ -174,7 +178,7 @@ static bool letters_for(u32 info) {
     u32 page = M32(info), font = M32(page + 0x18), per = M32(font + 0x28), pages = M32(font + 0x2c), n = M32(font + 0x30);
     u32 mip = M32(info + T_Mips), data = mip ? M32(mip) : 0, pal = M32(info + T_Palette);
     int w = mip ? M32(mip + 4) : 0, h = mip ? M32(mip + 8) : 0;
-    if (!data || !pal || w * h > 1 << 20 || getenv("COS_OLD_LETTERS")) return false;
+    if (!data || !pal || w * h > 1 << 20 || old_look) return false;
     std::string name = name_of(font);
     if (name == "SmallFont" || name == "MedFont") return false; // the developers' own, never seen in play
     for (u32 i = 0; i < n && i < 256; i++) {
@@ -294,11 +298,20 @@ static Vertex point(u32 frame, float x, float y, float rz) {
     return v;
 }
 
+bool old_look;
+static void shape();
+void original_look(bool on) {
+    if (on == old_look) return;
+    old_look = on;
+    guest_call(M32(M32(device) + 4 * 27), {1}, device); // Flush: letters and pictures again
+    check_shape();
+}
 static void shape() {
     int w = 16, h = 9;
     if (window) SDL_GetWindowSize(window, &w, &h);
     else if (const char *s = getenv("COS_SHAPE")) sscanf(s, "%dx%d", &w, &h);
     height = 480;
+    if (old_look) return void(width = 640);
     width = SDL_clamp((int)(480.0 * w / h + .5), 320, 1600) & ~1;
 }
 void check_shape() { // the window has another form now
@@ -343,13 +356,36 @@ REPLACE(ren_Lock, (u32 o, Plane fscale, Plane fog, Plane clear, u32 flags, u32 h
     glViewport(0, 0, canvas_w, canvas_h);
     glDisable(GL_SCISSOR_TEST);
     glEnable(GL_DEPTH_TEST), glDepthFunc(GL_LEQUAL), glDepthMask(GL_TRUE);
+    if (hidden && !old_look && getenv("COS_SCALE")) scale = atoi(getenv("COS_SCALE"));
     glClearColor(clear.x, clear.y, clear.z, 1);
     glClear(GL_DEPTH_BUFFER_BIT | (flags & 1 ? GL_COLOR_BUFFER_BIT : 0));
     glUseProgram(program), glBindVertexArray(vao), glBindBuffer(GL_ARRAY_BUFFER, vbo);
     now = {};
 })
+bool grab_small(std::vector<u32> &to, int w, int h) {
+    static GLuint f, t;
+    if (!f) {
+        glGenFramebuffers(1, &f), glGenTextures(1, &t), glBindTexture(GL_TEXTURE_2D, t);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        glBindFramebuffer(GL_FRAMEBUFFER, f), glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t, 0);
+    }
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, canvas), glBindFramebuffer(GL_DRAW_FRAMEBUFFER, f);
+    int cw = SDL_min(canvas_w, canvas_h * w / h), x = (canvas_w - cw) / 2;
+    glBlitFramebuffer(x, 0, x + cw, canvas_h, 0, h, w, 0, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+    glBindFramebuffer(GL_FRAMEBUFFER, f);
+    to.resize(w * h), glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, to.data());
+    for (u32 &p : to) p |= 0xff000000;
+    glBindFramebuffer(GL_FRAMEBUFFER, canvas);
+    return true;
+}
 REPLACE(ren_Unlock, (u32 o, u32 show) {
     flush();
+    if (show) {
+        menu_tick();
+        ui_brightness(settings.bright);
+        menu_draw();
+        now = {};
+    }
     if (!shot.empty()) {
         std::vector<u32> p(canvas_w * canvas_h);
         glReadPixels(0, 0, canvas_w, canvas_h, GL_RGBA, GL_UNSIGNED_BYTE, p.data());
@@ -370,7 +406,7 @@ REPLACE(ren_Unlock, (u32 o, u32 show) {
     if (!hidden) {
         int w, h;
         SDL_GetWindowSizeInPixels(window, &w, &h);
-        int vw = w, vh = h;
+        int vw = old_look ? SDL_min(w, h * 4 / 3) : w, vh = old_look ? vw * 3 / 4 : h;
         glBindFramebuffer(GL_READ_FRAMEBUFFER, canvas), glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
         glClearColor(0, 0, 0, 1), glClear(GL_COLOR_BUFFER_BIT);
         glBlitFramebuffer(0, 0, canvas_w, canvas_h, (w - vw) / 2, (h - vh) / 2, (w + vw) / 2, (h + vh) / 2, GL_COLOR_BUFFER_BIT, GL_LINEAR);

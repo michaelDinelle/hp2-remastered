@@ -322,7 +322,7 @@ int main(int argc, char **argv) {
     setup_thread(c);
     std::string line = "Game.exe"; // the engine leaves out the first word
     for (int i = 2; i < argc; i++) line += " " + std::string(argv[i]);
-    if (argc < 3) line += " PrivetDr.unr"; // the story begins there; the menu that offered it was the old launcher's
+    if (argc < 3 || !strcmp(argv[2], "title")) line =  "Game.exe", line += " Grounds_Night.unr?title"; // behind our start menu
     launch(line);
     quit(0);
 }

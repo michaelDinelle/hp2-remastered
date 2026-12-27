@@ -37,6 +37,7 @@ void main() {
         return;
     }
     o = texture(t, uv) * color;
+    if (mode == 2) o = vec4(pow(o.rgb, vec3(dir.x)), 1);
 })"));
     glLinkProgram(program), glUseProgram(program);
     glUniform1i(glGetUniformLocation(program, "t"), 0);
@@ -53,6 +54,7 @@ void ui_begin() {
     glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE);
     glActiveTexture(GL_TEXTURE0), glUniform1i(u_mode, 0);
 }
+void ui_add(bool on) { on ? glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_COLOR) : glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE); }
 void ui_end() { glEnable(GL_DEPTH_TEST), glDepthMask(GL_TRUE); }
 static void quad(GLuint tex, float x, float y, float w, float h, float u0, float v0, float u1, float v1, Color a, Color b) {
     auto X = [](float v) { return v * 2 / width - 1; };
@@ -154,13 +156,34 @@ void ui_frame(float x, float y, float w, float h, float alpha, bool blue) {
     // HP2confirmload: a wooden frame of 244 x 124 with the night sky inside
     const Picture &p = picture("HP2_Menu.Icons.HP2confirmload");
     Color c = 0xffffff00 | (u32)(alpha * 255);
-    const float X[] = {0, 16, 218, 234}, Y[] = {0, 16, 101, 117};
+    const float X[] = {0, 16, 231, 247}, Y[] = {0, 16, 111, 127};
     float b = 13, dx[] = {x, x + b, x + w - b, x + w}, dy[] = {y, y + b, y + h - b, y + h};
-    if (blue) ui_rect(x + 4, y + 4, w - 8, h - 8, 0x2a3160ff & c, 0x1c2148ff & c);
+    if (!blue) { // clouds of the right size
+        const Picture &sky = picture("HP2_Menu.Icons.HP2TopMiddle");
+        float iw = w - 2 * b, ih = h - 2 * b, k = SDL_max(iw, ih);
+        ui_picture(sky, x + b, y + b, iw, ih, c, .5f - iw / k / 2, .5f - ih / k / 2, .5f + iw / k / 2, .5f + ih / k / 2);
+    } else
+        ui_rect(x + 4, y + 4, w - 8, h - 8, 0x2a3160ff & c, 0x1c2148ff & c);
     for (int i = 0; i < 3; i++)
         for (int j = 0; j < 3; j++)
-            if (!blue || i != 1 || j != 1)
+            if (i != 1 || j != 1)
                 ui_picture(p, dx[i], dy[j], dx[i + 1] - dx[i], dy[j + 1] - dy[j], c, X[i] / p.w, Y[j] / p.h, X[i + 1] / p.w, Y[j + 1] / p.h);
+}
+void ui_brightness(float v) {
+    if (fabsf(v - .5f) < .02f) return;
+    static GLuint copy;
+    static int w, h;
+    ui_begin();
+    if (!copy) glGenTextures(1, &copy);
+    glBindTexture(GL_TEXTURE_2D, copy);
+    if (w != canvas_w || h != canvas_h) {
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w = canvas_w, h = canvas_h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST), glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    }
+    glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, w, h);
+    glDisable(GL_BLEND), glUniform1i(u_mode, 2), glUniform2f(glGetUniformLocation(program, "dir"), powf(2, (.5f - v) * 1.6f), 0);
+    quad(copy, 0, 0, width, 480, 0, 1, 1, 0, ~0u, ~0u);
+    ui_end();
 }
 void ui_blur(float k) {
     if (k <= 0) return;

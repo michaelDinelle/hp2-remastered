@@ -2,6 +2,7 @@
 // engine memory, a log, files and settings, created it, and called it for every picture. The interfaces are Unreal's.
 #include "script.h"
 #include "video.h"
+#include "menu.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <dirent.h>
@@ -11,6 +12,9 @@
 #include <unistd.h>
 
 void init_wide();
+bool asleep();                // user.cpp
+void sound_pause(bool pause); // sound.cpp
+#define TITLE "Grounds_Night.unr?title"
 bool pump_messages(); // user.cpp: false when the player wants to leave
 
 static u32 core(const char *n) {
@@ -200,7 +204,12 @@ static u32 make_files() {
             fwrite(d.data(), 1, d.size(), f);
             return !fclose(f);
         }),
-        METHOD((u32, u32 to, u32 from, u32, u32, u32) -> u32 { return !rename(path(from).c_str(), path(to).c_str()); }),
+        METHOD((u32, u32 to, u32 from, u32, u32, u32) -> u32 {
+            std::string t = path(to);
+            if (rename(path(from).c_str(), t.c_str())) return 0;
+            if (t.size() > 9 && t.substr(t.size() - 9) == "Save0.usa") saved(t);
+            return 1;
+        }),
         METHOD((u32, u32 p) -> u64 {
             struct stat s;
             return stat(path(p).c_str(), &s) ? 0 : (u64)s.st_mtime;
@@ -477,11 +486,21 @@ void launch(const std::string &command_line) {
     guest_call(export_addr("Engine", "?Init@UGameEngine@@UAEXXZ"), {}, engine);
     logf_("the engine runs\n");
     init_wide();
+    init_menu();
+    if (command_line.find(TITLE) != std::string::npos) open_start();
 
     set("Core", "?GIsRunning@@3HA", 1);
     u32 stop = core("?GIsRequestingExit@@3HA"), tick = export_addr("Engine", "?Tick@UGameEngine@@UAEXM@Z");
     u32 rate = export_addr("Engine", "?GetMaxTickRate@UGameEngine@@UAEMXZ");
     for (u64 last = now_ns(); !M32(stop) && pump_messages();) {
+        if (asleep()) {
+            sound_pause(true);
+            Unlocked u;
+            SDL_Delay(40);
+            last = now_ns();
+            continue;
+        }
+        sound_pause(false);
         u64 t = now_ns();
         float dt = (float)((t - last) / 1e9);
         last = t;

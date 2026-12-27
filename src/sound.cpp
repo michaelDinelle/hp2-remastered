@@ -254,3 +254,9 @@ void init_sound() {
     CDECL("ov_time_total", (u32 vf, s32 link) -> double { return tunes.count(vf) ? ov_time_total(tunes[vf], link) : 0; });
     CDECL("ov_time_seek", (u32 vf, double t) -> s32 { return tunes.count(vf) ? ov_time_seek(tunes[vf], t) : OV_EINVAL; });
 }
+void sound_pause(bool pause) {
+    static bool was;
+    if (pause == was || !out) return;
+    was = pause;
+    pause ? SDL_PauseAudioStreamDevice(out) : SDL_ResumeAudioStreamDevice(out);
+}

@@ -21,6 +21,7 @@ static std::string user_dir() {
 std::string host_path(std::string p) {
     for (char &c : p)
         if (c == '\\') c = '/';
+    if (!strncasecmp(p.c_str(), "c:/user/harry potter ii", 23)) return user_dir() + p.substr(23); // our own folder is enough
     if (!strncasecmp(p.c_str(), "c:/user", 7)) return user_dir() + p.substr(7);
     if (!strncasecmp(p.c_str(), "c:/cos", 6)) return game_dir + p.substr(6);
     if (p.size() > 1 && p[1] == ':') return game_dir + "/" + p.substr(p.size() > 2 && p[2] == '/' ? 3 : 2);

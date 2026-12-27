@@ -12,7 +12,9 @@ static u32 find_canvas() {
 static bool no_tiles;
 static float border;                           // 0 no film borders, 1 all the way in
 int shift_x; // how far flat pictures move to the right just now
-bool tiles_off() { return no_tiles; }
+bool hide_words; // no subtitles
+bool hide_flat; // nothing flat at all: the title has its own
+bool tiles_off() { return no_tiles || hide_flat; }
 static bool border_drawn;
 void wide_frame() { // a new picture begins
     if (!border_drawn) border = 0;
@@ -23,6 +25,7 @@ void wide_frame() { // a new picture begins
 // its 4:3 picture, and what is left has the form of today's screens: those we show whole, without borders.
 void frame_size(Ctx *c) {
     u32 f = c->r[ECX], actor = obj(M32(f), "Actor"), at = actor ? var(actor, "FovAngle") : 0;
+    if (old_look) return frame_size_game(c);
     float was = at ? F32(at) : 0, k = (float)width / height / (4 / 3.f);
     if (at && was > 1 && was < 170) {
         float film = SDL_min(k, 4 / 3.f);      // the borders leave three quarters of the height
@@ -69,6 +72,12 @@ void init_wide() {
         for (int i = 0; i < 24; i++) // its shadow
             flat(-24 + i, 0, 1, 480, i * 5 << 24), flat(663 - i, 0, 1, 480, i * 5 << 24);
     });
+    hook("DrawText", "CutSceneManager", [](Call &k) {
+        bool was = no_tiles;
+        no_tiles |= hide_words;
+        k.go();
+        no_tiles = was;
+    });
     // Harry on the loading screen, not stretched
     hook("DrawLevelAction", "baseConsole", [](Call &k) {
         extern void loading_picture();
@@ -87,8 +96,8 @@ void init_wide() {
     hook("DrawBorder", "CutSceneManager", [](Call &k) {
         float most = 480 * .125f;
         border = SDL_clamp(real(k.self, "fCurrBorderHeight") / most, 0.f, 1.f);
-        border_drawn = true;
-        no_tiles = true;
+        border_drawn = !old_look;
+        no_tiles = !old_look;
         k.go();
         no_tiles = false;
     });

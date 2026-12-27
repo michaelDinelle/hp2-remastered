@@ -12,7 +12,9 @@ enum { LEFT, CENTER, RIGHT };
 enum { BOOK, BOLD, ITALIC, TITLE };           // styles of letters
 typedef u32 Color;                            // 0xRRGGBBAA
 void ui_begin();
+void ui_add(bool on); // light added to what is there: black is clear
 void ui_end();
+void ui_brightness(float v); // the whole picture: 0.5 is as the game drew it
 void ui_picture(const Picture &p, float x, float y, float w, float h, Color c = 0xffffffff, float u0 = 0, float v0 = 0, float u1 = 1, float v1 = 1);
 void ui_rect(float x, float y, float w, float h, Color top, Color bottom);
 static inline void ui_rect(float x, float y, float w, float h, Color c) { ui_rect(x, y, w, h, c, c); }
