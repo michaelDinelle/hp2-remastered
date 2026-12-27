@@ -24,6 +24,6 @@ The game's rules are written in UnrealScript, and those scripts still run as the
 |---|---|
 | `src/wide.cpp` | The lens, scenes without borders, what was glued to 640 points, the camera's body |
 | `src/letters.mm` | The game's fonts, drawn again |
-| `src/menu.cpp`, `ui.cpp` | Start menu, options, saved games, subtitles, the butterfly |
+| `src/menu.cpp`, `ui.cpp` | Start menu, options, saved games, subtitles, the pointer; the butterfly beside the start menu is ours, all other art is the game's |
 | `src/touch.cpp` | Fingers |
 | `src/film.cpp` | Films for the page: every picture lasts exactly a sixtieth of a second, however long it takes |

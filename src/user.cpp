@@ -262,8 +262,9 @@ static void button(int which, bool on) { // 0 left, 1 right, 2 middle
     down[v[which]] = on;
     post(main_wnd, m[which] + !on, buttons(), pack((int)mouse_x, (int)mouse_y));
 }
+static bool mouse_moved, by_pad;
 static void move(double x, double y) {
-    mouse_x = x, mouse_y = y;
+    mouse_x = x, mouse_y = y, mouse_moved = true;
     if (menu_open()) return menu_pointer((float)x, (float)y);
     if (!queue.empty() && queue.back().msg == WM_MOUSEMOVE) queue.pop_back();
     post(main_wnd, WM_MOUSEMOVE, buttons(), pack((int)mouse_x, (int)mouse_y));
@@ -375,6 +376,7 @@ bool scene_on() { // a scene has the camera, and the player has none of Harry
 // A controller plays the keys and the mouse.
 static SDL_Gamepad *pad;
 static void pad_button(int b, bool on) {
+    by_pad = true;
     bool menu = menu_open() || game_menu_open() || shopping();
     switch (b) {
     case SDL_GAMEPAD_BUTTON_DPAD_UP: return key(38, on);
@@ -406,16 +408,31 @@ static void pad_sticks() {
     if (bool t = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 9000; t != trigger) button(0, trigger = t);
     if ((u || v) && !menu_open()) move(mouse_x + u * fabsf(u) * 1100 * dt, mouse_y + v * fabsf(v) * 750 * dt);
 }
+static bool away;
+static bool over_window(float &x, float &y) { // asks the screen: SDL knows of no mouse in the window until it moves
+    float gx, gy;
+    int left = 0, top = 0, w = 0, h = 0;
+    SDL_GetGlobalMouseState(&gx, &gy), SDL_GetWindowPosition(window, &left, &top), SDL_GetWindowSize(window, &w, &h);
+    x = gx - left, y = gy - top;
+    bool in = x >= 0 && y >= 0 && x < w && y < h;
+    to_picture(x, y);
+    return in;
+}
+bool pointer(float &x, float &y) {
+    bool here = hidden ? mouse_moved : over_window(x, y); // in tests nothing points until a script does
+    x = (float)mouse_x, y = (float)mouse_y;
+    return here && !touch && !by_pad && !away;
+}
 static void mouse_mode() { // the pointer belongs to Harry's eyes while he walks, and to the player in every menu
     static int was = -1;
     if (hidden || !window) return;
-    int want = menu_open() || shopping() ? 0 : game_menu_open() ? 1 : capture ? 2 : 0;
+    int want = away ? 0 : menu_open() || shopping() || game_menu_open() ? 1 : capture ? 2 : 0;
+    if (float x, y; want == 1 && was == 1 && !mouse_moved && over_window(x, y)) mouse_x = x, mouse_y = y; // it lies where it lies
     if (want == was) return;
-    was = want;
+    was = want, mouse_moved = false;
     SDL_SetWindowRelativeMouseMode(window, want == 2);
-    want ? SDL_HideCursor() : SDL_ShowCursor(); // the game's menus have a wand for a pointer
+    want ? SDL_HideCursor() : SDL_ShowCursor(); // every menu has the game's wand for a pointer
 }
-static bool away;
 bool asleep() { return away; } // another window is in front: the game stands still
 
 static void pump() {
@@ -449,6 +466,7 @@ static void pump() {
         case SDL_EVENT_FINGER_MOTION: touch_event(e); break;
         case SDL_EVENT_MOUSE_MOTION: {
             if (e.motion.which == SDL_TOUCH_MOUSEID) break;
+            by_pad = false;
             float x = e.motion.x, y = e.motion.y;
             to_picture(x, y);
             if (SDL_GetWindowRelativeMouseMode(window)) move(mouse_x + e.motion.xrel, mouse_y + e.motion.yrel);
@@ -458,6 +476,7 @@ static void pump() {
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
         case SDL_EVENT_MOUSE_BUTTON_UP:
             if (e.button.which == SDL_TOUCH_MOUSEID) break;
+            if (!mouse_moved) move(mouse_x, mouse_y);
             if (e.button.button <= 3) button(e.button.button == 1 ? 0 : e.button.button == 3 ? 1 : 2, e.button.down);
             break;
         case SDL_EVENT_MOUSE_WHEEL:

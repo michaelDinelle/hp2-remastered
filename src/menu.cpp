@@ -502,20 +502,13 @@ static void draw_slider(const Row &r, int i) {
     ui_rect(b.x, b.y, b.w * r.slider, b.h, 0x8fe07aff, 0x2f8a2cff);
     ui_rect(b.x + b.w * r.slider - 2.5f, b.y - 3, 5, b.h + 6, 0xffe9a8ff, 0xc07a1cff);
 }
-static bool conjuring;
-static void conjured() { // the loading screen: what comes out of Harry's spell
-    float x = width / 2.f - 118, y = 320, size = 150;
-    auto light = [](float x, float y, float r, Color c) { ui_picture(our_picture("glow.png"), x - r, y - r, 2 * r, 2 * r, c); };
-    ui_add(true);
-    light(x, y, 170, 0x1c5cffa0), light(x, y, 96, 0x4a90ff80);
-    for (int i = 0; i < 60; i++) { // sparks on their way down from the blue fire
-        float t = i / 59.f, h = sinf(i * 78.2f), s = 2 + 4 * fabsf(sinf(i * 12.9f));
-        float px = x - 46 * sinf(t * 3.1f + 1) * (1 - t) + h * (40 - 26 * t), py = 160 + (y - 178) * t;
-        light(px, py, s * 3, 0x2f74ffb0), light(px, py, s, 0xd8e8ffff);
-    }
-    ui_add(false);
-    butterfly(x, y, size, .5f);
-    conjuring = false;
+static bool loading; // the game shows its loading screen
+static void arrow(float x, float y, float size) { // the game's golden arrow, its middle at x, y
+    ui_picture(picture("HP2_Menu.Icons.HP2FolioRightOver"), x - size / 2 + sinf(seconds() * 5), y - size * .4f, size, size * .8f, 0xffffffff, 0, 0, .53f, .424f);
+}
+static void draw_pointer() { // the game's own: a hand with a wand
+    float x, y;
+    if (pointer(x, y)) ui_picture(picture("UWindow.Icons.MouseCursor"), x, y, 48, 48);
 }
 static void scene_words() { // what is said, in the middle and clear of the edges, readable on any picture
     extern std::string words[2];
@@ -538,16 +531,19 @@ static void scene_words() { // what is said, in the middle and clear of the edge
         }
     }
     words[0].clear(), words[1].clear();
-    if (hurrying) butterfly(width / 2.f, 240, 46, seconds() * 9); // the scene flies by
+    static const char *glass[] = {"HP2_Menu.Icons.FF1", "HP2_Menu.Icons.FF2", "HP2_Menu.Icons.FF3"};
+    if (hurrying) ui_picture(picture(glass[(int)(seconds() * 5) % 3]), width / 2.f - 64, 240 - 64, 128, 128); // the scene flies by
     hurrying = false;
 }
 void menu_draw() {
-    if (curtain && !conjuring && seconds() - curtain < 4) return ui_begin(), ui_rect(0, 0, width, 480, 0x000000ff), ui_end();
+    bool shown = loading;
+    loading = false;
+    if (curtain && !shown && seconds() - curtain < 4) return ui_begin(), ui_rect(0, 0, width, 480, 0x000000ff), ui_end();
     if (page == NONE) {
         ui_begin();
-        if (conjuring) conjured();
         scene_words();
         if (touch) touch_draw();
+        if (game_menu_open() || shopping()) draw_pointer(); // the game leaves it to Windows
         ui_end();
         return;
     }
@@ -592,7 +588,7 @@ void menu_draw() {
             if (h && page != ASK) ui_rect(b.x, b.y, b.w, b.h, 0x4a5cc060, 0x2c388840);
             if (page == ASK) {
                 ui_text(r.label, h ? 21 : 19, b.x + b.w / 2, b.y + 21, CENTER, h ? GOLD : PALE, h ? DEEP : 0, BOLD);
-                if (h) butterfly(b.x + b.w / 2 - text_width(r.label, 21, BOLD) / 2 - 18, b.y + 15, 18, spin());
+                if (h) arrow(b.x + b.w / 2 - text_width(r.label, 21, BOLD) / 2 - 18, b.y + 15, 20);
                 continue;
             }
             if (page == LOAD) {
@@ -601,10 +597,10 @@ void menu_draw() {
                     if (&s - slots.data() == i && s.shot.id) ui_rect(b.x + 3, b.y + 3, 86, 48, 0xc08a30ff, 0x7a4a12ff), ui_picture(s.shot, b.x + 4, b.y + 4, 84, 46), k = 94;
                 ui_text(r.label, 17, b.x + k + 6, b.y + 24, LEFT, h ? GOLD : PALE, h ? DEEP : 0, h ? BOLD : BOOK);
                 ui_text(r.value, 13, b.x + k + 6, b.y + 42, LEFT, QUIET);
-                if (h) butterfly(b.x + b.w - 18, b.y + 27, 20, spin());
+                if (h) arrow(b.x + b.w - 20, b.y + 27, 22);
                 continue;
             }
-            if (h) butterfly(b.x + 9, b.y + 13, 15, spin());
+            if (h) arrow(b.x + 10, b.y + 13, 16);
             ui_text(r.label, 16, b.x + 22, b.y + 18, LEFT, h ? GOLD : PALE, h ? DEEP : 0);
             if (r.slider >= 0) draw_slider(r, i);
             else if (r.turn && h) ui_text("\u2039", 16, b.x + 186, b.y + 18, LEFT, GOLD), ui_text("\u203a", 16, b.x + b.w - 8, b.y + 18, RIGHT, GOLD);
@@ -617,9 +613,10 @@ void menu_draw() {
         }
         if (top + fits() < (int)rows.size()) ui_text("more", 11, 248, 408, CENTER, QUIET, 0, ITALIC);
     }
+    draw_pointer();
     ui_end();
 }
-void loading_picture() { conjuring = true; }
+void loading_picture() { loading = true; }
 
 // --- the title: the castle at night, seen from the air ---
 static void title_camera() {

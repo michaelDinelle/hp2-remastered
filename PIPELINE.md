@@ -46,7 +46,7 @@
 
 ## 6 · Theirs
 
-- [x] Their emblem, where the game has a place for one: something that turns, waits or marks. In the game's own light and colours, never pasted on
+- [x] Their emblem, in *one* place: the marker of the start menu. Everywhere else the game's own art. In the game's own light and colours, never pasted on
 - [x] An icon at every size
 
 ## 7 · Ships

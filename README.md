@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="art/emblem.png" width="110" alt="">
+  <img src="art/icon.png" width="110" alt="">
 </p>
 <h1 align="center">Harry Potter and the Chamber of Secrets, remastered</h1>
 <p align="center">
@@ -51,7 +51,7 @@ Spells, creatures, jumps and secrets are untouched. If you miss 2002: *Options, 
 <table>
   <tr><td><img src="media/hall.webp" alt="The entrance hall"></td><td><img src="media/duel.webp" alt="A duel with Draco"></td></tr>
   <tr><td><img src="media/quidditch.webp" alt="Quidditch"></td><td><img src="media/basilisk.webp" alt="The basilisk"></td></tr>
-  <tr><td><img src="media/menu.webp" alt="The start menu over the castle at night"></td><td><img src="media/loading.webp" alt="Harry conjures a butterfly while the game loads"></td></tr>
+  <tr><td><img src="media/menu.webp" alt="The start menu over the castle at night"></td><td><img src="media/loading.webp" alt="Harry conjures the loading screen"></td></tr>
 </table>
 
 ## Controls
