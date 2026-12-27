@@ -97,7 +97,7 @@ void touch_event(const SDL_Event &e) {
     if (e.type == SDL_EVENT_FINGER_MOTION) {
         if (f.role == POINT) play_point(x, y);
         f.x = x, f.y = y, f.moved |= hypotf(x - f.x0, y - f.y0) > 8;
-        if ((f.role == LOOK && f.moved) || f.role == B_CAST) play_look(dx * 1.5f, dy * 1.5f); // aim with the same thumb
+        if ((f.role == LOOK && f.moved) || f.role == B_CAST) play_look(dx * 3.4f, dy * 2.6f); // aim with the same thumb
         if (f.role == STICK) push(f);
         return;
     }
@@ -108,12 +108,14 @@ void touch_event(const SDL_Event &e) {
     let_go(f);
     fingers.erase(i);
 }
+static void place();
 void touch_frame() {
     u64 now = SDL_GetTicks();
     while (!clicks.empty() && clicks[0].first <= now) {
         bool d = clicks[0].second;
         clicks.pop_front(), play_button(0, d);
     }
+    place();
     if (!touch) return;
     static bool was_menu, was_scene;
     if (in_menu() != was_menu || scene_on() != was_scene) { // another place: nothing stays pressed
@@ -121,6 +123,8 @@ void touch_frame() {
         if (scene_on() && !was_scene) skip_until = now + 5000;
         was_menu = in_menu(), was_scene = scene_on();
     }
+}
+static void place() { // clear of notches, round corners and the home bar
     int ww = 1, wh = 1;
     SDL_GetWindowSize(window, &ww, &wh);
     SDL_Rect s = {0, 0, ww, wh};
@@ -130,6 +134,7 @@ void touch_frame() {
     else SDL_GetWindowSafeArea(window, &s);
     float k = 480.f / wh, inch = SDL_clamp(834.f / SDL_min(ww, wh), .8f, 2.2f); // smaller screens get larger controls
     float u = SDL_min(inch * .58f, .78f), L = SDL_max(s.x * k, 8.f), R = SDL_min((s.x + s.w) * k, width - 8.f), T = SDL_max(s.y * k, 8.f), B = SDL_min((s.y + s.h) * k, 472.f);
+    inset_left = SDL_max(s.x * k, 0.f), inset_right = SDL_max(width - (s.x + s.w) * k, 0.f);
     auto put = [&](int i, float x, float y, float rad) { b[i].x = x, b[i].y = y, b[i].r = rad * u; };
     put(B_CAST, R - 62 * u, B - 62 * u, 54);
     put(B_JUMP, R - 172 * u, B - 46 * u, 42);

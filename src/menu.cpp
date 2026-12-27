@@ -118,7 +118,8 @@ static void apply() { // to the game: called after a change, and in every new le
     tell("set ini:Engine.Engine.AudioDevice MusicVolume %f", s.music);
     tell("set ini:Engine.Engine.AudioDevice SoundVolume %f", s.sound);
     set_flag(h, "bInvertMouse", s.invert), set_flag(h, "bAutoCenterCamera", s.center), set_flag(h, "bAutoQuaff", s.quaff);
-    if (u32 a = var(h, "MouseSensitivity")) F32(a) = .6f + s.speed * 4.8f;
+    if (u32 a = var(h, "MouseSensitivity")) F32(a) = 2 + s.speed * 15; // in the middle 100 points of the mouse turn Harry by 17 degrees
+    set_flag(h, "bMaxMouseSmoothing", s.old_look);
     if (u32 a = var(h, "Difficulty")) M8(a) = s.difficulty;
     if (!hidden) SDL_GL_SetSwapInterval(s.sync ? 1 : 0);
     original_look(s.old_look);
@@ -342,10 +343,11 @@ static void build() {
         add("New Game", [] { go(LEVEL), hot = settings.difficulty; }, "Begin the second year at Hogwarts");
         if (!slots.empty()) add("Load Game", [] { find_slots(), go(LOAD); }, "Go back to one of your saved games");
         add("Options", [] { go(OPTIONS); }, "Picture, sound, controls and more");
-        add("Quit", [] { extern void leave(); leave(); }, "");
+        if (!PAD) add("Quit", [] { extern void leave(); leave(); }, "");
     } else if (page == LEVEL) {
         static const char *about[] = {"For a relaxed walk through the story", "As the game was meant to be", "Creatures hit harder and forgive less"};
         for (int i = 0; i < 3; i++) add(levels[i], [i] { settings.difficulty = i, new_game(); }, about[i]);
+        add("Back", [] { back(); }, "");
     } else if (page == LOAD) {
         for (Slot &s : slots) {
             char b[64];
@@ -484,9 +486,32 @@ static void draw_slider(const Row &r, int i) {
     ui_rect(b.x, b.y, b.w * r.slider, b.h, 0x8fe07aff, 0x2f8a2cff);
     ui_rect(b.x + b.w * r.slider - 2.5f, b.y - 3, 5, b.h + 6, 0xffe9a8ff, 0xc07a1cff);
 }
+static void scene_words() { // what is said, in the middle and clear of the edges, readable on any picture
+    extern std::string words[2];
+    extern bool hurrying;
+    for (int i = 0; i < 2; i++) {
+        if (words[i].empty() || !settings.subtitles) continue;
+        const float size = 19, step = 24;
+        auto lines = wrap(words[i], size, SDL_min(width - 120.f, 620.f));
+        float y = i ? 40 : 480 - 26 - step * (lines.size() - 1), middle = width / 2.f;
+        if (i) ui_rect(0, 0, width, y + step * lines.size() + 10, 0x000010a0, 0x00001000);
+        else ui_rect(0, y - 60, width, 540 - y, 0x00001000, 0x000010b0);
+        for (auto &l : lines) {
+            for (int a = 0; a < 8; a++) ui_text(l, size, middle + 1.2f * cosf(a * (float)M_PI / 4), y + 1.2f * sinf(a * (float)M_PI / 4) + .4f, CENTER, 0x05051860, 0x05051860);
+            ui_text(l, size, middle, y, CENTER, 0xf4f1ffff, 0xc9ccffff);
+            y += step;
+        }
+    }
+    words[0].clear(), words[1].clear();
+    if (hurrying) butterfly(width / 2.f, 240, 46, .56f + .44f * fabsf(sinf(seconds() * 9))); // the scene flies by
+    hurrying = false;
+}
 void menu_draw() {
     if (page == NONE) {
-        if (touch) ui_begin(), touch_draw(), ui_end();
+        ui_begin();
+        scene_words();
+        if (touch) touch_draw();
+        ui_end();
         return;
     }
     build();
@@ -568,7 +593,7 @@ static void title_camera() {
     view.angle = 70;
 }
 void menu_tick() { // before every picture
-    extern bool hide_flat, hide_words;
+    extern bool hide_flat;
     static u32 level;
     static bool playing;
     u32 h = player(), now = obj(h, "Level");
@@ -579,9 +604,10 @@ void menu_tick() { // before every picture
         if (!playing) playing = true, run(h, "StopAllMusic", {}), run(h, "PlayMusic", {{"Song", 0, "Front_End_Music"}, {"FadeInTime", 0x3f800000}});
     }
     hide_flat = titled || page == OPTIONS; // in the options you see the world change behind them
-    hide_words = !settings.subtitles;
     if (u32 p = obj(book(), "curPage"); p && page == NONE && is_a(p, "FEInGamePage"))
         if (u32 w = obj(p, "ConfirmQuit")) M32(var(p, "ConfirmQuit")) = 0, run(w, "Close", {{"bByParent", 0}}), open_leave();
+    if (u32 cam = obj(h, "Cam"); cam && !old_look) // the eye turns with the hand, not an eighth of a second later
+        if (u8 mode = M8(var(cam, "CameraMode")); mode == 3 || mode == 6 || mode == 8) F32(var(cam, "CurrentSet") + 16) = 0;
     if (h && !settings.shake)
         if (u32 a = var(h, "shaketimer")) F32(a) = 0;
     remember_picture();

@@ -24,7 +24,8 @@ struct Value {
 };
 u32 run(u32 object, const char *function, std::initializer_list<Value> args = {}); // calls it; returns its result, if any
 
-// around: called instead of a script function; call go() for the original. result: where its answer goes.
+// around: called instead of a script function. It must call go() once, for the original: that also moves the script on.
+// result: where its answer goes.
 struct Call {
     Ctx *c;
     u32 self, function, result;

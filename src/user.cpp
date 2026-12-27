@@ -286,7 +286,8 @@ static void script() {
         else if (!strcmp(c, "cam")) view.on = sscanf(a, "%f %f %f %d %d %f", &view.at[0], &view.at[1], &view.at[2], &view.turn[0], &view.turn[1], &view.angle) > 2;
         else if (!strcmp(c, "where")) {
             u32 p = var(player(), "Location"), r = var(player(), "Rotation");
-            logf_("harry at %.0f %.0f %.0f turned %d %d\n", F32(p), F32(p + 4), F32(p + 8), M32(r), (s16)M32(r + 4));
+            u32 cam = obj(player(), "Cam"), now = cam ? var(cam, "rCurrRotation") : r, to = cam ? var(cam, "rDestRotation") : r;
+            logf_("%u ms harry at %.1f %.1f %.1f turned %d %d; camera %d %d, wants %d %d\n", ticks(), F32(p), F32(p + 4), F32(p + 8), M32(r), (s16)M32(r + 4), M32(now), M32(now + 4), M32(to), M32(to + 4));
         }
         else if (!strcmp(c, "list")) each_object([&](u32 o) { if (is_a(o, a)) logf_("%s %s\n", name_of(class_of(o)).c_str(), name_of(o).c_str()); });
         else if (!strcmp(c, "fonts")) each_object([&](u32 o) {
@@ -354,7 +355,7 @@ static void pad_sticks() {
     for (int i = 0; i < 4; i++)
         if (want[i] != held[i]) key(keys[i], held[i] = want[i]);
     if (bool t = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 9000; t != trigger) button(0, trigger = t);
-    if ((u || v) && !menu_open()) move(mouse_x + u * fabsf(u) * 900 * dt, mouse_y + v * fabsf(v) * 600 * dt);
+    if ((u || v) && !menu_open()) move(mouse_x + u * fabsf(u) * 1100 * dt, mouse_y + v * fabsf(v) * 750 * dt);
 }
 static void mouse_mode() { // the pointer belongs to Harry's eyes while he walks, and to the player in every menu
     static int was = -1;

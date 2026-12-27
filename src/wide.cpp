@@ -12,7 +12,8 @@ static u32 find_canvas() {
 static bool no_tiles;
 static float border;                           // 0 no film borders, 1 all the way in
 int shift_x; // how far flat pictures move to the right just now
-bool hide_words; // no subtitles
+std::string words[2]; // what is said in a scene, for this picture
+bool hurrying;        // the scene is being skipped
 bool hide_flat; // nothing flat at all: the title has its own
 bool tiles_off() { return no_tiles || hide_flat; }
 static bool border_drawn;
@@ -76,10 +77,11 @@ void init_wide() {
             flat(-24 + i, 0, 1, 480, i * 5 << 24), flat(663 - i, 0, 1, 480, i * 5 << 24);
     });
     hook("DrawText", "CutSceneManager", [](Call &k) {
-        bool was = no_tiles;
-        no_tiles |= hide_words;
+        if (old_look) return k.go();
+        words[0] = text(k.self, "strText"), words[1] = text(k.self, "strCutCommentText"), hurrying = flag(k.self, "bShowFF"); // menu.cpp writes them
+        no_tiles = true;
         k.go();
-        no_tiles = was;
+        no_tiles = false;
     });
     // Harry on the loading screen, not stretched
     hook("DrawLevelAction", "baseConsole", [](Call &k) {
@@ -96,6 +98,13 @@ void init_wide() {
     };
     hook("GetScaleFactor", "HudItemManager", by_height);
     hook("GetScaleFactor", "StatusGroup", by_height);
+    for (auto [f, c] : {std::pair{"RenderHudItemManager", "StatusManager"}, {"RenderHudItemManager", "MagicStrengthManager"}, {"RenderHudItemManager", "ChallengeScoreManager"}, {"RenderHudItemManager", "CountdownTimerManager"}})
+        hook(f, c, [](Call &k) { // clear of notches and round corners
+            bool was = in_corner;
+            in_corner = !game_menu_open();
+            k.go();
+            in_corner = was;
+        });
     hook("DrawBorder", "CutSceneManager", [](Call &k) {
         float most = 480 * .125f;
         border = SDL_clamp(real(k.self, "fCurrBorderHeight") / most, 0.f, 1.f);

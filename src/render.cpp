@@ -14,6 +14,8 @@ enum { // how a surface is drawn: Unreal's PolyFlags
     PF_Shade = 0x800000, PF_Highlighted = 0x10000000, PF_Fog = 0x40000000, PF_Occlude = 0x80000000u
 };
 extern int shift_x;
+bool in_corner; // a picture of the heads-up display
+float inset_left, inset_right; // what a notch or round corners take, in our units
 extern bool grow;
 bool tiles_off();
 void menu_tick();
@@ -293,6 +295,7 @@ static Vertex point(u32 frame, float x, float y, float rz) {
     const float nearest = 1, farthest = 65536;
     float w = 1 / rz;
     Vertex v = {};
+    x = (x - .5f) * width / (width - .5f), y = (y - .5f) * height / (height - .5f); // the engine begins half a point inside
     v.x = ((x + M32(frame + F_XB)) * 2 / width - 1) * w;
     v.y = (1 - (y + M32(frame + F_YB)) * 2 / height) * w;
     float depth = farthest / (farthest - nearest) * (1 - nearest * rz); // 0 near, 1 far
@@ -500,6 +503,7 @@ static void quad(u32 frame, float x, float y, float w, float h, float z, u32 c, 
 REPLACE(ren_DrawTile, (u32 o, u32 frame, u32 info, float x, float y, float xl, float yl, float u, float v, float ul, float vl, u32 span,
                        float z, Plane color, Plane fog, u32 flags) {
     if (tiles_off()) return;
+    if (in_corner) x += x + xl / 2 < width * .4f ? inset_left : x + xl / 2 > width * .6f ? -inset_right : 0;
     float real_x = x + shift_x, real_xl = xl;
     if (grow && shift_x > 0) {
         if (x < 1) real_x = 0;
