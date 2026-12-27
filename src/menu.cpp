@@ -50,19 +50,24 @@ const Picture &our_picture(const char *name) {
         }
     return i->second;
 }
-void butterfly(float x, float y, float size, float beat, Color c = 0xffffffff) { // x, y: its middle; beat: 0 closed, 1 spread
-    const Picture &p = our_picture("butterfly.png");
-    float w = size / 2 * beat;
-    ui_picture(p, x - w, y - size / 2, w, size, c, 0, 0, .5f, 1);
-    Color dim = c; // the far wing a little darker while they move
-    float k = .72f + .28f * beat;
-    dim = (u32)((c >> 24) * k) << 24 | (u32)((c >> 16 & 255) * k) << 16 | (u32)((c >> 8 & 255) * k) << 8 | (c & 255);
-    ui_picture(p, x, y - size / 2, w, size, dim, .5f, 0, 1, 1);
+void butterfly(float x, float y, float size, float turn, Color c = 0xffffffff) { // x, y: its middle; turn: around its long axis
+    extern int canvas_h;
+    const Picture &p = our_picture("butterfly.png"); // the ribs' front, the ribs' sides, the glass
+    float co = cosf(turn), si = sinf(turn), thick = size * .068f, near = co < 0 ? -thick : thick;
+    auto layer = [&](float z, int cell, float light) {
+        float w = size * co;
+        auto lit = [&](int k) { return (u32)SDL_min((c >> k & 255) * light, 255.f) << k; };
+        ui_picture(p, x + z * si - w / 2, y - size / 2, w, size, lit(24) | lit(16) | lit(8) | (c & 255), (cell + .01f) / 3, 0, (cell + .99f) / 3, 1);
+    };
+    int n = SDL_clamp((int)(thick * fabsf(si) * canvas_h / 480 * 1.4f), 2, 48); // so many slices of metal in each half, the glass nearer to the front
+    for (int i = 0; i < n; i++) layer(-near + near * i / n, 1, .5f + .35f * i / n);
+    for (int i = 0; i < n; i++) {
+        if (i == n / 2) layer(near / 2, 2, .85f + .4f * fabsf(co));
+        layer(near * i / n, 1, .85f + .3f * i / n);
+    }
+    layer(near, 0, .8f + .3f * SDL_max(0.f, cosf((co < 0 ? turn + (float)M_PI : turn) + .5f)));
 }
-static float beat(float t) { // a few strokes, then a rest with open wings
-    float c = fmodf(t, 2.6f);
-    return c > 1.2f ? 1 - .05f * (1 - cosf((c - 1.2f) * 4.5f)) : .56f + .44f * cosf(c * 2 * (float)M_PI * 2.5f);
-}
+static float spin() { return seconds() * 2.1f; }
 
 // --- the player's choices, kept next to the saved games ---
 static std::string home() { return host_path("C:\\user\\Harry Potter II"); }
@@ -473,7 +478,13 @@ void menu_wheel(float up) { top = SDL_clamp(top - (up > 0 ? 1 : -1), 0, SDL_max(
 // --- drawing ---
 static const Color GOLD = 0xffe9a8ff, DEEP = 0xe0962aff, PALE = 0xe9e4d8ff, QUIET = 0xa9b0d0ff;
 static void shade_left() { // darkness under the title's words
-    for (int i = 0; i < 48; i++) ui_rect(i * 9.f, 0, 9.05f, 480, (Color)(190 * (1 - i / 48.f) * (1 - i / 48.f)) | 0x02041400);
+    static Picture p;
+    if (!p.id) {
+        u32 px[64];
+        for (int i = 0; i < 64; i++) px[i] = 0x140402 | (u32)(190 * (1 - i / 63.f) * (1 - i / 63.f)) << 24;
+        p = make_picture(px, 64, 1, true);
+    }
+    ui_picture(p, 0, 0, 432, 480);
 }
 static void draw_logo(float x, float y, float h, float alpha) {
     const Picture &a = picture("HP_Titles.titles.cosLogo1"), &b = picture("HP_Titles.titles.cosLogo2");
@@ -491,7 +502,7 @@ static void draw_slider(const Row &r, int i) {
 }
 static bool conjuring;
 static void conjured() { // the loading screen: what comes out of Harry's spell
-    float x = width / 2.f - 118, y = 320, size = 138, b = .93f;
+    float x = width / 2.f - 118, y = 320, size = 150;
     auto light = [](float x, float y, float r, Color c) { ui_picture(our_picture("glow.png"), x - r, y - r, 2 * r, 2 * r, c); };
     ui_add(true);
     light(x, y, 170, 0x1c5cffa0), light(x, y, 96, 0x4a90ff80);
@@ -501,7 +512,7 @@ static void conjured() { // the loading screen: what comes out of Harry's spell
         light(px, py, s * 3, 0x2f74ffb0), light(px, py, s, 0xd8e8ffff);
     }
     ui_add(false);
-    butterfly(x, y, size, b);
+    butterfly(x, y, size, .5f);
     conjuring = false;
 }
 static void scene_words() { // what is said, in the middle and clear of the edges, readable on any picture
@@ -521,7 +532,7 @@ static void scene_words() { // what is said, in the middle and clear of the edge
         }
     }
     words[0].clear(), words[1].clear();
-    if (hurrying) butterfly(width / 2.f, 240, 46, .56f + .44f * fabsf(sinf(seconds() * 9))); // the scene flies by
+    if (hurrying) butterfly(width / 2.f, 240, 46, seconds() * 9); // the scene flies by
     hurrying = false;
 }
 void menu_draw() {
@@ -550,7 +561,7 @@ void menu_draw() {
         }
         Box b = row_box(hot);
         glide += (b.y + 17 - glide) * (fabsf(glide - b.y) > 200 ? 1 : .25f); // it flies from row to row
-        butterfly(b.x - 18, glide, 24, beat(seconds()));
+        butterfly(b.x - 18, glide, 24, spin());
         ui_text(rows[hot].help, 13, LEFT_X, 456, LEFT, QUIET, 0, ITALIC);
     } else {
         if (page == ASK) ui_blur(.85f * in);
@@ -575,7 +586,7 @@ void menu_draw() {
             if (h && page != ASK) ui_rect(b.x, b.y, b.w, b.h, 0x4a5cc060, 0x2c388840);
             if (page == ASK) {
                 ui_text(r.label, h ? 21 : 19, b.x + b.w / 2, b.y + 21, CENTER, h ? GOLD : PALE, h ? DEEP : 0, BOLD);
-                if (h) butterfly(b.x + b.w / 2 - text_width(r.label, 21, BOLD) / 2 - 18, b.y + 15, 18, beat(seconds()));
+                if (h) butterfly(b.x + b.w / 2 - text_width(r.label, 21, BOLD) / 2 - 18, b.y + 15, 18, spin());
                 continue;
             }
             if (page == LOAD) {
@@ -584,10 +595,10 @@ void menu_draw() {
                     if (&s - slots.data() == i && s.shot.id) ui_rect(b.x + 3, b.y + 3, 86, 48, 0xc08a30ff, 0x7a4a12ff), ui_picture(s.shot, b.x + 4, b.y + 4, 84, 46), k = 94;
                 ui_text(r.label, 17, b.x + k + 6, b.y + 24, LEFT, h ? GOLD : PALE, h ? DEEP : 0, h ? BOLD : BOOK);
                 ui_text(r.value, 13, b.x + k + 6, b.y + 42, LEFT, QUIET);
-                if (h) butterfly(b.x + b.w - 18, b.y + 27, 20, beat(seconds()));
+                if (h) butterfly(b.x + b.w - 18, b.y + 27, 20, spin());
                 continue;
             }
-            if (h) butterfly(b.x + 9, b.y + 13, 15, beat(seconds()));
+            if (h) butterfly(b.x + 9, b.y + 13, 15, spin());
             ui_text(r.label, 16, b.x + 22, b.y + 18, LEFT, h ? GOLD : PALE, h ? DEEP : 0);
             if (r.slider >= 0) draw_slider(r, i);
             else if (r.turn && h) ui_text("\u2039", 16, b.x + 186, b.y + 18, LEFT, GOLD), ui_text("\u203a", 16, b.x + b.w - 8, b.y + 18, RIGHT, GOLD);

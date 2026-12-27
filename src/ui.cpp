@@ -166,28 +166,13 @@ void ui_frame(float x, float y, float w, float h, float alpha, bool blue) {
             if (i != 1 || j != 1)
                 ui_picture(p, dx[i], dy[j], dx[i + 1] - dx[i], dy[j + 1] - dy[j], c, X[i] / p.w, Y[j] / p.h, X[i + 1] / p.w, Y[j + 1] / p.h);
 }
-void ui_show(unsigned to, int x, int y, int w, int h, int all_w, int all_h) {
+void ui_show(unsigned to, int x, int y, int w, int h, int all_w, int all_h, float bright) {
     ui_begin();
     glBindFramebuffer(GL_FRAMEBUFFER, to), glViewport(0, 0, all_w, all_h);
     glClearColor(0, 0, 0, 1), glClear(GL_COLOR_BUFFER_BIT);
     glViewport(x, y, w, h), glDisable(GL_BLEND);
+    if (fabsf(bright - .5f) > .02f) glUniform1i(u_mode, 2), glUniform2f(glGetUniformLocation(program, "dir"), powf(2, (.5f - bright) * 1.6f), 0);
     quad(canvas_color, 0, 0, width, 480, 0, 1, 1, 0, ~0u, ~0u);
-    ui_end();
-}
-void ui_brightness(float v) {
-    if (fabsf(v - .5f) < .02f) return;
-    static GLuint copy;
-    static int w, h;
-    ui_begin();
-    if (!copy) glGenTextures(1, &copy);
-    glBindTexture(GL_TEXTURE_2D, copy);
-    if (w != canvas_w || h != canvas_h) {
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w = canvas_w, h = canvas_h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST), glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    }
-    glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, w, h);
-    glDisable(GL_BLEND), glUniform1i(u_mode, 2), glUniform2f(glGetUniformLocation(program, "dir"), powf(2, (.5f - v) * 1.6f), 0);
-    quad(copy, 0, 0, width, 480, 0, 1, 1, 0, ~0u, ~0u);
     ui_end();
 }
 void ui_blur(float k) {

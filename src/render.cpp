@@ -43,7 +43,7 @@ u32 viewport;
 int width = 640, height = 480;
 static int scale = getenv("COS_SCALE") ? atoi(getenv("COS_SCALE")) : 2;
 static SDL_GLContext context;
-static GLuint program, vao, vbo, world, world_color, world_depth, u_use, u_melt, white; // world: the picture with four samples a point, for smooth edges
+static GLuint vao, vbo, world, world_color, world_depth, white; // world: the picture with four samples a point, for smooth edges
 GLuint canvas, canvas_color;
 int canvas_w, canvas_h;
 static std::vector<Vertex> batch;
@@ -51,7 +51,7 @@ static State now;
 static Plane flash_scale, flash_fog;
 static std::string shot;
 
-static bool by_hand;
+static bool by_hand, straight;
 static GLuint compile(GLenum kind, const char *src) {
     GLuint s = glCreateShader(kind);
     glShaderSource(s, 1, &src, nullptr);
@@ -65,6 +65,62 @@ static GLuint compile(GLenum kind, const char *src) {
     }
     return s;
 }
+// One small program for each kind of surface, made when it is first needed: nobody pays for what a surface does not have.
+enum { LIGHT = 1, MACRO = 2, FOG = 4, MASKED = 8, MELTS = 16 };
+static int bound = -1;
+static float melt;
+static void use_shader(int kind) {
+    static struct {
+        GLuint id;
+        GLint melt;
+    } made[32];
+    if (kind == bound) return;
+    auto &m = made[bound = kind];
+    if (!m.id) {
+        static GLuint v = compile(GL_VERTEX_SHADER, GLSL R"(layout(location=0) in vec4 p; layout(location=1) in vec4 c; layout(location=2) in vec4 f;
+layout(location=3) in vec4 a; layout(location=4) in vec4 b;
+out vec4 color, fog, ta, tb;
+void main() { gl_Position = p; color = c; fog = f; ta = a; tb = b; })");
+        std::string f = GLSL;
+        static const char *names[] = {"LIGHT", "MACRO", "FOG", "MASKED", "MELTS"};
+        for (int i = 0; i < 5; i++)
+            if (kind >> i & 1) f += std::string("#define ") + names[i] + "\n";
+        f += R"(uniform sampler2D t0, t1, t2, t3; uniform float melt;
+in vec4 color, fog, ta, tb; out vec4 o;
+void main() {
+    vec4 t = texture(t0, ta.xy);
+#ifdef MASKED
+    if (t.a < 0.5) discard;
+#endif
+#ifdef MELTS // what comes too near the eye melts away instead of being cut open
+    float near = 1.0 / gl_FragCoord.w;
+    if (near < melt && smoothstep(melt * 0.25, melt, near) <= fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))))) discard;
+#endif
+    o = t * color;
+#ifdef MACRO
+    o.rgb *= texture(t2, tb.xy).rgb * 2.0;
+#endif
+#ifdef LIGHT
+    o.rgb *= texture(t1, ta.zw).rgb * 2.0;
+#endif
+#ifdef FOG
+    vec4 g = texture(t3, tb.zw);
+    o.rgb = o.rgb * (1.0 - g.a) + g.rgb;
+#endif
+    o.rgb += fog.rgb;
+})";
+        m.id = glCreateProgram();
+        glAttachShader(m.id, v), glAttachShader(m.id, compile(GL_FRAGMENT_SHADER, f.c_str())), glLinkProgram(m.id);
+        glUseProgram(m.id);
+        for (int i = 0; i < 4; i++) {
+            char n[] = {'t', (char)('0' + i), 0};
+            glUniform1i(glGetUniformLocation(m.id, n), i);
+        }
+        m.melt = glGetUniformLocation(m.id, "melt");
+    }
+    glUseProgram(m.id);
+    if (kind & MELTS) glUniform1f(m.melt, melt);
+}
 static void start_gl() {
     if (context) return;
     make_window(width, height);
@@ -73,33 +129,6 @@ static void start_gl() {
     SDL_GL_SetSwapInterval(hidden ? 0 : 1);
     logf_("drawing with %s\n", glGetString(GL_RENDERER));
     by_hand = strstr((const char *)glGetString(GL_RENDERER), "Software"); // simulators have no graphics chip
-    GLuint v = compile(GL_VERTEX_SHADER, GLSL R"(layout(location=0) in vec4 p; layout(location=1) in vec4 c; layout(location=2) in vec4 f;
-layout(location=3) in vec4 a; layout(location=4) in vec4 b;
-out vec4 color, fog, ta, tb;
-void main() { gl_Position = p; color = c; fog = f; ta = a; tb = b; })");
-    GLuint f = compile(GL_FRAGMENT_SHADER, GLSL R"(uniform sampler2D t0, t1, t2, t3; uniform float melt; uniform ivec4 use; // light, macro picture, fog; .w: leave out clear points
-in vec4 color, fog, ta, tb; out vec4 o;
-void main() {
-    vec4 t = texture(t0, ta.xy);
-    if ((use.w & 1) != 0 && t.a < 0.5) discard;
-    if ((use.w & 2) != 0) { // what comes too near the eye melts away instead of being cut open
-        float near = smoothstep(melt * 0.25, melt, 1.0 / gl_FragCoord.w);
-        if (near < 1.0 && near <= fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))))) discard;
-    }
-    o = t * color;
-    if (use.y != 0) o.rgb *= texture(t2, tb.xy).rgb * 2.0;
-    if (use.x != 0) o.rgb *= texture(t1, ta.zw).rgb * 2.0;
-    if (use.z != 0) { vec4 g = texture(t3, tb.zw); o.rgb = o.rgb * (1.0 - g.a) + g.rgb; }
-    o.rgb += fog.rgb;
-})");
-    program = glCreateProgram();
-    glAttachShader(program, v), glAttachShader(program, f), glLinkProgram(program);
-    glUseProgram(program);
-    for (int i = 0; i < 4; i++) {
-        char n[] = {'t', (char)('0' + i), 0};
-        glUniform1i(glGetUniformLocation(program, n), i);
-    }
-    u_use = glGetUniformLocation(program, "use"), u_melt = glGetUniformLocation(program, "melt");
     glGenVertexArrays(1, &vao), glBindVertexArray(vao);
     glGenBuffers(1, &vbo), glBindBuffer(GL_ARRAY_BUFFER, vbo);
     auto at = [](int i, int n, GLenum t, size_t o) {
@@ -136,20 +165,23 @@ static void size_canvas() {
     GLint window_buffer; // on an iPad the one that is bound is the one that is shown
     glGetIntegerv(GL_RENDERBUFFER_BINDING, &window_buffer);
     int samples = old_look || by_hand ? 0 : 4;
-    glBindRenderbuffer(GL_RENDERBUFFER, world_color), glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_RGBA8, w, h);
+    if (samples) glBindRenderbuffer(GL_RENDERBUFFER, world_color), glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_RGBA8, w, h);
     glBindRenderbuffer(GL_RENDERBUFFER, world_depth), glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_DEPTH_COMPONENT32F, w, h);
     glBindRenderbuffer(GL_RENDERBUFFER, window_buffer);
     glBindFramebuffer(GL_FRAMEBUFFER, canvas);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, canvas_color, 0);
     glBindFramebuffer(GL_FRAMEBUFFER, world);
-    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, world_color);
+    if (samples) glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, world_color);
+    else glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, canvas_color, 0); // right onto the canvas
+    straight = !samples;
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, world_depth);
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) fatal("no canvas of %dx%d", w, h);
 }
 
-static void flush() {
-    if (batch.empty()) return;
-    u32 f = now.flags;
+static u32 draws, corners; // for COS_FPS
+static std::vector<std::pair<State, std::vector<Vertex>>> walls; // solid ones, by what they are made of: their order does not matter
+static void draw(const State &s, size_t first, size_t n) {
+    u32 f = s.flags;
     if (f & PF_Invisible)
         glEnable(GL_BLEND), glBlendFunc(GL_ZERO, GL_ONE);
     else if ((f & (PF_Shade | PF_Modulated)) == (PF_Shade | PF_Modulated))
@@ -163,14 +195,28 @@ static void flush() {
     else
         glDisable(GL_BLEND);
     glDepthMask((f & PF_Occlude) != 0);
-    glUniform4i(u_use, now.tex[1] != 0, now.tex[2] != 0, now.tex[3] != 0, ((f & PF_Masked) != 0) | ((f & PF_Melts) != 0) * 2);
+    use_shader((s.tex[1] ? LIGHT : 0) | (s.tex[2] ? MACRO : 0) | (s.tex[3] ? FOG : 0) | (f & PF_Masked ? MASKED : 0) | (f & PF_Melts ? MELTS : 0));
     for (int i = 0; i < 4; i++)
-        if (now.tex[i]) glActiveTexture(GL_TEXTURE0 + i), glBindTexture(GL_TEXTURE_2D, now.tex[i]);
+        if (s.tex[i]) glActiveTexture(GL_TEXTURE0 + i), glBindTexture(GL_TEXTURE_2D, s.tex[i]);
+    glDrawArrays(GL_TRIANGLES, (GLint)first, (GLsizei)n);
+    draws++, corners += n;
+}
+static void flush() {
+    if (!walls.empty()) {
+        static std::vector<Vertex> all;
+        all.clear();
+        for (auto &[s, v] : walls) all.insert(all.end(), v.begin(), v.end());
+        glBufferData(GL_ARRAY_BUFFER, all.size() * sizeof(Vertex), all.data(), GL_STREAM_DRAW);
+        size_t at = 0;
+        for (auto &[s, v] : walls) draw(s, at, v.size()), at += v.size();
+        walls.clear();
+    }
+    if (batch.empty()) return;
     glBufferData(GL_ARRAY_BUFFER, batch.size() * sizeof(Vertex), batch.data(), GL_STREAM_DRAW);
-    glDrawArrays(GL_TRIANGLES, 0, (GLsizei)batch.size());
+    draw(now, 0, batch.size());
     batch.clear();
 }
-static void use(State s) { // the flags as the original driver tidied them
+static void tidy(State &s) { // the flags as the original driver tidied them
     if ((s.flags & 0x40000044) != 0x40000000) s.flags &= ~PF_Fog;
     if (!(s.flags & (PF_Highlighted | PF_Modulated | PF_Translucent)))
         s.flags |= PF_Occlude;
@@ -178,9 +224,21 @@ static void use(State s) { // the flags as the original driver tidied them
         s.flags &= ~PF_Masked;
     s.flags &= PF_Invisible | PF_Masked | PF_Translucent | PF_Modulated | PF_NoSmooth | PF_Shade | PF_Highlighted | PF_Fog | PF_Occlude | PF_Melts;
     if (!s.tex[0]) s.tex[0] = white;
+}
+static void use(State s) {
+    tidy(s);
+    if (!walls.empty()) flush();
     if (s == now) return;
     flush();
     now = s;
+}
+static std::vector<Vertex> &use_wall(State s) { // where its corners go
+    tidy(s);
+    if (!(s.flags & PF_Occlude) || s.flags & PF_Invisible) return use(s), batch;
+    if (!batch.empty()) flush();
+    for (auto &[t, v] : walls)
+        if (t == s) return v;
+    return walls.push_back({s, {}}), walls.back().second;
 }
 
 // --- pictures ---
@@ -314,11 +372,58 @@ static GLuint texture(u32 info, u32 flags) {
     }
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, done - 1);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, smooth ? GL_LINEAR : GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, done > 1 ? GL_LINEAR_MIPMAP_LINEAR : smooth ? GL_LINEAR : GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, done > 1 ? (by_hand ? GL_LINEAR_MIPMAP_NEAREST : GL_LINEAR_MIPMAP_LINEAR) : smooth ? GL_LINEAR : GL_NEAREST);
     if (format == 1) glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE), glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     else if (done > 1 && !by_hand) glTexParameterf(GL_TEXTURE_2D, 0x84FE, 8);
     M32(info + T_Bits) &= ~0x10u;
     return t.id;
+}
+// Every wall has a small picture of the light on it. They all go onto one sheet, so that walls can be drawn together.
+enum { SHEET = 2048 };
+static GLuint sheet;
+struct Slot {
+    int x, y;
+};
+static std::unordered_map<u64, Slot> slots;
+static int shelf_x, shelf_y, shelf_h;
+static GLuint light_on_sheet(u32 info, float &ox, float &oy, float &sx, float &sy) { // offset and size there, for what was 0 to 1
+    if (!info) return 0;
+    u32 mip = M32(info + T_Mips);
+    if (M8(info + T_Format) != 1 || !mip || !M32(mip) || M32(mip + 4) > 256 || M32(mip + 8) > 256) return ox = oy = 0, sx = sy = 1, texture(info, 0);
+    int w = M32(mip + 4), h = M32(mip + 8);
+    if (!sheet) {
+        glGenTextures(1, &sheet), glActiveTexture(GL_TEXTURE0), glBindTexture(GL_TEXTURE_2D, sheet);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, SHEET, SHEET, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR), glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    }
+    u64 key = M64(info + T_CacheID) ^ (u64)w << 40 ^ (u64)h << 52;
+    auto [i, fresh] = slots.try_emplace(key);
+    if (fresh) {
+        if (shelf_x + w + 2 > SHEET) shelf_x = 0, shelf_y += shelf_h, shelf_h = 0;
+        if (shelf_y + h + 2 > SHEET) { // full: begin again
+            flush(), slots.clear();
+            shelf_x = shelf_y = shelf_h = 0;
+            i = slots.try_emplace(key).first;
+        }
+        i->second = {shelf_x + 1, shelf_y + 1};
+        shelf_x += w + 2, shelf_h = SDL_max(shelf_h, h + 2);
+    }
+    auto [x, y] = i->second;
+    if (fresh || M32(info + T_Bits) & 0x10 || (M32(info + T_MaxColor) && M32(M32(info + T_MaxColor)) == ~0u)) { // blue, green, red with 7 bits each
+        static std::vector<u32> px;
+        px.resize((w + 2) * (h + 2));
+        const u8 *s = &M8(M32(mip));
+        for (int b = -1; b <= h; b++)
+            for (int a = -1; a <= w; a++) { // the border once more around it, for the smooth steps between points
+                const u8 *p = s + 4 * (SDL_clamp(b, 0, h - 1) * w + SDL_clamp(a, 0, w - 1));
+                px[(b + 1) * (w + 2) + a + 1] = (u32)SDL_min(p[2] * 2, 255) | (u32)SDL_min(p[1] * 2, 255) << 8 | (u32)SDL_min(p[0] * 2, 255) << 16 | (u32)SDL_min(p[3] * 2, 255) << 24;
+            }
+        glActiveTexture(GL_TEXTURE0), glBindTexture(GL_TEXTURE_2D, sheet);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, x - 1, y - 1, w + 2, h + 2, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+        M32(info + T_Bits) &= ~0x10u;
+    }
+    ox = (float)x / SHEET, oy = (float)y / SHEET, sx = (float)w / SHEET, sy = (float)h / SHEET;
+    return sheet;
 }
 GLuint picture_of(u32 tex, int &w, int &h) { // a copy for the menus, which the game cannot throw away
     static u32 info = gmalloc(0x100), lock = export_addr("Engine", "?Lock@UTexture@@UAEXAAUFTextureInfo@@VFTime@@HPAVURenderDevice@@@Z");
@@ -402,7 +507,7 @@ REPLACE(ren_Flush, (u32, u32) {
     if (!context) return;
     flush();
     for (auto &[k, t] : textures) glDeleteTextures(1, &t.id);
-    textures.clear();
+    textures.clear(), slots.clear(), shelf_x = shelf_y = shelf_h = 0;
     letter_pages.clear(), soft_pages.clear();
     now = {};
 })
@@ -417,12 +522,13 @@ REPLACE(ren_Lock, (u32 o, Plane fscale, Plane fog, Plane clear, u32 flags, u32 h
     glEnable(GL_DEPTH_TEST), glDepthFunc(GL_LEQUAL), glDepthMask(GL_TRUE);
     glClearColor(clear.x, clear.y, clear.z, 1);
     glClear(GL_DEPTH_BUFFER_BIT | (flags & 1 ? GL_COLOR_BUFFER_BIT : 0));
-    glUseProgram(program), glBindVertexArray(vao), glBindBuffer(GL_ARRAY_BUFFER, vbo);
-    glUniform1f(u_melt, old_look || view.on || scene_on() ? .001f : 52.f); // scenes have their close-ups
+    glBindVertexArray(vao), glBindBuffer(GL_ARRAY_BUFFER, vbo);
+    bound = -1, melt = old_look || view.on || scene_on() ? 0 : 52; // scenes have their close-ups
     now = {};
 })
 static void finish() { // the samples become points of the canvas
     flush();
+    if (straight) return glBindFramebuffer(GL_FRAMEBUFFER, canvas);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, world), glBindFramebuffer(GL_DRAW_FRAMEBUFFER, canvas);
     glBlitFramebuffer(0, 0, canvas_w, canvas_h, 0, 0, canvas_w, canvas_h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
     glBindFramebuffer(GL_FRAMEBUFFER, canvas);
@@ -455,7 +561,6 @@ void to_picture(float &x, float &y) { // from the window's points to the 480 lin
 static void show();
 static void on_top() {
     menu_tick();
-    ui_brightness(settings.bright);
     menu_draw();
     now = {};
 }
@@ -482,12 +587,12 @@ static void show() {
     static bool count = getenv("COS_FPS");
     static u64 from = now_ns();
     static int pictures;
-    if (count && (pictures++, now_ns() - from > 2000000000)) logf_("%.0f pictures a second\n", pictures * 1e9 / (now_ns() - from)), pictures = 0, from = now_ns();
+    if (count && (pictures++, now_ns() - from > 2000000000)) logf_("%.0f pictures a second, %u draws and %u triangles each\n", pictures * 1e9 / (now_ns() - from), draws / pictures, corners / 3 / pictures), draws = corners = pictures = 0, from = now_ns();
     if (!hidden) {
         int w, h;
         SDL_GetWindowSizeInPixels(window, &w, &h);
         int vw = SDL_min(w, h * width / height), vh = SDL_min(h, w * height / width); // whole, whatever form the window has
-        ui_show(screen(), (w - vw) / 2, (h - vh) / 2, vw, vh, w, h);
+        ui_show(screen(), (w - vw) / 2, (h - vh) / 2, vw, vh, w, h, settings.bright);
     }
     Unlocked u;
     SDL_GL_SwapWindow(window);
@@ -501,9 +606,10 @@ REPLACE(ren_DrawComplexSurface, (u32 o, u32 frame, u32 surface, u32 facet, u32 f
     u32 tex = M32(surface + 0xc), light = M32(surface + 0x10), macro = M32(surface + 0x14), fog = M32(surface + 0x1c);
     if (!tex) return;
     State s;
-    s.flags = (flags & ~PF_Melts) | (flags & PF_Masked ? PF_Melts : 0); // ivy, nets and leaves; never a wall
-    s.tex[0] = texture(tex, flags), s.tex[1] = texture(light, 0), s.tex[2] = texture(macro, 0), s.tex[3] = texture(fog, 0);
-    use(s);
+    s.flags = (flags & ~PF_Melts) | (flags & PF_Masked && melt ? PF_Melts : 0); // ivy, nets and leaves; never a wall
+    float lx, ly, lw, lh, fx, fy, fw, fh;
+    s.tex[0] = texture(tex, flags), s.tex[1] = light_on_sheet(light, lx, ly, lw, lh), s.tex[2] = texture(macro, 0), s.tex[3] = light_on_sheet(fog, fx, fy, fw, fh);
+    std::vector<Vertex> &to = use_wall(s);
     u32 c = 0xffffff | (alpha & 255) << 24;
     if (!(flags & (PF_Translucent | PF_Highlighted | PF_Modulated))) c = ~0u;
     const f32a *m = &F32(facet); // where the picture lies: a corner and its two directions
@@ -522,21 +628,21 @@ REPLACE(ren_DrawComplexSurface, (u32 o, u32 frame, u32 surface, u32 facet, u32 f
             v.color = c;
             v.uv[0][0] = (a - F32(tex + T_Pan)) * us, v.uv[0][1] = (b - F32(tex + T_Pan + 4)) * vs;
             if (light) // light is stored between the points of its picture
-                v.uv[1][0] = (a - F32(light + T_Pan) + .5f * F32(light + T_UScale)) * lu,
-                v.uv[1][1] = (b - F32(light + T_Pan + 4) + .5f * F32(light + T_VScale)) * lv;
+                v.uv[1][0] = (a - F32(light + T_Pan) + .5f * F32(light + T_UScale)) * lu * lw + lx,
+                v.uv[1][1] = (b - F32(light + T_Pan + 4) + .5f * F32(light + T_VScale)) * lv * lh + ly;
             if (macro) v.uv[2][0] = (a - F32(macro + T_Pan)) * mu, v.uv[2][1] = (b - F32(macro + T_Pan + 4)) * mv;
             if (fog)
-                v.uv[3][0] = (a - F32(fog + T_Pan) + .5f * F32(fog + T_UScale)) * fu,
-                v.uv[3][1] = (b - F32(fog + T_Pan + 4) + .5f * F32(fog + T_VScale)) * fv;
+                v.uv[3][0] = (a - F32(fog + T_Pan) + .5f * F32(fog + T_UScale)) * fu * fw + fx,
+                v.uv[3][1] = (b - F32(fog + T_Pan + 4) + .5f * F32(fog + T_VScale)) * fv * fh + fy;
             if (i == 0) first = v;
-            else if (i > 1) batch.insert(batch.end(), {first, last, v});
+            else if (i > 1) to.insert(to.end(), {first, last, v});
             last = v;
         }
     }
 })
 REPLACE(ren_DrawTriangles, (u32 o, u32 frame, u32 info, u32 pts, s32 n, u32 idx, s32 count, u32 flags, u32 span) {
     State s;
-    s.flags = flags | PF_Melts;
+    s.flags = (flags & ~PF_Melts) | (melt ? PF_Melts : 0);
     s.tex[0] = texture(info, flags);
     use(s);
     bool fogged = now.flags & PF_Fog;
@@ -583,7 +689,7 @@ REPLACE(ren_DrawTile, (u32 o, u32 frame, u32 info, float x, float y, float xl, f
     State s;
     s.tex[0] = texture(info, flags);
     if ((letter_pages.count(s.tex[0]) || soft_pages.count(s.tex[0])) && !(flags & (PF_Translucent | PF_Modulated))) flags = (flags & ~PF_Masked) | PF_Highlighted;
-    s.flags = (flags & ~PF_Melts) | (z > 1.01f ? PF_Melts : 0); // flat things in the world, not on the screen
+    s.flags = (flags & ~PF_Melts) | (z > 1.01f && melt ? PF_Melts : 0); // flat things in the world, not on the screen
     use(s);
     float us = over(info, T_USize, T_UScale), vs = over(info, T_VSize, T_VScale);
     if (letter_pages.count(s.tex[0]) && !shift_x && !(flags & PF_Modulated)) // over the world letters need a shadow
@@ -620,7 +726,7 @@ REPLACE(ren_EndFlash, (u32) { // the whole picture darker or in a color, for fad
     flush();
     glDisable(GL_DEPTH_TEST), glDepthMask(GL_FALSE);
     glEnable(GL_BLEND), glBlendFunc(GL_ONE, GL_SRC_ALPHA);
-    glUniform4i(u_use, 0, 0, 0, 0);
+    use_shader(0);
     glActiveTexture(GL_TEXTURE0), glBindTexture(GL_TEXTURE_2D, white);
     Vertex q[6] = {};
     const float xy[6][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, -1}, {1, 1}, {-1, 1}};
