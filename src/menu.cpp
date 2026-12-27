@@ -521,7 +521,11 @@ static void scene_words() { // what is said, in the middle and clear of the edge
     extern std::string words[2];
     extern bool hurrying;
     for (int i = 0; i < 2; i++) {
-        if (words[i].empty() || !settings.subtitles) continue;
+        for (size_t a; (a = words[i].find('<')) != std::string::npos;) { // notes for the actors, like <laugh>
+            size_t b = words[i].find('>', a);
+            words[i].erase(a, b == std::string::npos ? b : b - a + 1);
+        }
+        if (words[i].find_first_not_of(' ') == std::string::npos || !settings.subtitles) continue;
         const float size = 19, step = 24;
         auto lines = wrap(words[i], size, SDL_min(width - 120.f, 620.f));
         float y = i ? 40 : 480 - 26 - step * (lines.size() - 1), middle = width / 2.f;

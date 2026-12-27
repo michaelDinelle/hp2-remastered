@@ -12,6 +12,8 @@
   <a href="https://ko-fi.com/michaeldinelle"><img src="media/badges/kofi.svg" alt="Support on Ko-fi"></a>
 </p>
 
+<p align="center"><img src="media/then-and-now.webp" width="860" alt="The portraits of the grand staircase: 2002 on the left, today on the right"></p>
+
 **This project contains no part of the game.** You bring your own disc, and everything is made on your computer from it.
 
 ## Make it yours
@@ -46,6 +48,12 @@ Or open the folder in a coding agent, tell it where your disc is and say *"make 
 
 Spells, creatures, jumps and secrets are untouched. If you miss 2002: *Options, Picture, Look, Original 2002*.
 
+<table>
+  <tr><td><img src="media/hall.webp" alt="The entrance hall"></td><td><img src="media/duel.webp" alt="A duel with Draco"></td></tr>
+  <tr><td><img src="media/quidditch.webp" alt="Quidditch"></td><td><img src="media/basilisk.webp" alt="The basilisk"></td></tr>
+  <tr><td><img src="media/menu.webp" alt="The start menu over the castle at night"></td><td><img src="media/loading.webp" alt="Harry conjures a butterfly while the game loads"></td></tr>
+</table>
+
 ## Controls
 
 | | Keyboard and mouse | Controller | Fingers |
@@ -67,6 +75,8 @@ Every key can be changed under *Options, Controls*.
 | **Mac** | macOS 11 or newer | All 42 levels and a rough run through every chapter on Apple silicon with macOS 27 |
 | **iPad, iPhone** | iOS 16 or newer | In the simulator, in the shapes of an iPad and an iPhone |
 | **Controllers** | What SDL knows, which is nearly all | The code is there; no real one has been held in hand yet |
+
+<p align="center"><img src="media/ipad.webp" width="620" alt="Quidditch on an iPad: a stick on the left, the snitch on the right"></p>
 
 If something goes wrong, the game keeps a report next to your saved games, in *Library/Application Support/Chamber of Secrets*.
 
