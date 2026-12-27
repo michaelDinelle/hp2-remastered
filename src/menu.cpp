@@ -506,9 +506,11 @@ static bool loading; // the game shows its loading screen
 static void arrow(float x, float y, float size) { // the game's golden arrow, its middle at x, y
     ui_picture(picture("HP2_Menu.Icons.HP2FolioRightOver"), x - size / 2 + sinf(seconds() * 5), y - size * .4f, size, size * .8f, 0xffffffff, 0, 0, .53f, .424f);
 }
-static void draw_pointer() { // the game's own: a hand with a wand
+static void draw_pointer() { // what UWindowRootWindow.DrawMouse does: a hand with a wand, and the spark HPConsole puts at its tip
     float x, y;
-    if (pointer(x, y)) ui_picture(picture("UWindow.Icons.MouseCursor"), x, y, 48, 48);
+    if (!pointer(x, y)) return;
+    ui_picture(picture("UWindow.Icons.MouseCursor"), x, y, 64, 64);
+    ui_fire("HP2_Menu.Icons.WandSpark", x - 32, y - 32, 64, 64);
 }
 static void scene_words() { // what is said, in the middle and clear of the edges, readable on any picture
     extern std::string words[2];

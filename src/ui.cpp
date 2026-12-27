@@ -7,6 +7,7 @@
 extern int canvas_w, canvas_h;
 extern GLuint canvas, canvas_color;
 GLuint picture_of(u32 texture, int &w, int &h); // render.cpp
+GLuint living_picture_of(u32 texture);
 
 static GLuint program, vao, vbo, u_mode, blur_fbo, blur_tex[2];
 struct Corner {
@@ -80,14 +81,29 @@ void drop_picture(Picture &p) {
     if (p.id) glDeleteTextures(1, &p.id);
     p = {};
 }
+static u32 load_texture(const char *name, bool fire = false) { // the engine wants to know which kind
+    u32 cls = guest_call(fire ? export_addr("Fire", "?StaticClass@UFireTexture@@SAPAVUClass@@XZ") : export_addr("Engine", "?StaticClass@UTexture@@SAPAVUClass@@XZ"), {});
+    static u32 load = export_addr("Core", "?StaticLoadObject@UObject@@SAPAV1@PAVUClass@@PAV1@PBG2KPAVUPackageMap@@@Z");
+    u32 n = gwide(name), o = guest_call(load, {cls, 0, n, 0, 2, 0});
+    gfree(n);
+    return o;
+}
+void ui_fire(const char *name, float x, float y, float w, float h) {
+    static std::map<std::string, u32> known;
+    auto [i, fresh] = known.try_emplace(name);
+    if (fresh && (i->second = load_texture(name, true))) guest_call(export_addr("Core", "?AddToRoot@UObject@@QAEXXZ"), {}, i->second); // or it is thrown away with the level
+    if (fresh && !i->second) logf_("no picture %s\n", name);
+    if (!i->second) return;
+    GLuint id = living_picture_of(i->second);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_COLOR); // light, as the game adds it
+    quad(id, x, y, w, h, 0, 0, 1, 1, 0xffffffff, 0xffffffff);
+    ui_add(false);
+}
 const Picture &picture(const char *name) {
     static std::map<std::string, Picture> known;
     auto [i, fresh] = known.try_emplace(name);
     if (fresh) {
-        static u32 cls = guest_call(export_addr("Engine", "?StaticClass@UTexture@@SAPAVUClass@@XZ"), {});
-        static u32 load = export_addr("Core", "?StaticLoadObject@UObject@@SAPAV1@PAVUClass@@PAV1@PBG2KPAVUPackageMap@@@Z");
-        u32 n = gwide(name), o = guest_call(load, {cls, 0, n, 0, 2, 0});
-        gfree(n);
+        u32 o = load_texture(name);
         if (o) i->second.id = picture_of(o, i->second.w, i->second.h);
         if (!i->second.id) logf_("no picture %s\n", name);
     }

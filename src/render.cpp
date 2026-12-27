@@ -442,11 +442,17 @@ static GLuint light_on_sheet(u32 info, float &ox, float &oy, float &sx, float &s
     ox = (float)x / SHEET, oy = (float)y / SHEET, sx = (float)w / SHEET, sy = (float)h / SHEET;
     return sheet;
 }
-GLuint picture_of(u32 tex, int &w, int &h) { // a copy for the menus, which the game cannot throw away
+static u32 locked(u32 tex) { // as it looks now: fire and water move on
     static u32 info = gmalloc(0x100), lock = export_addr("Engine", "?Lock@UTexture@@UAEXAAUFTextureInfo@@VFTime@@HPAVURenderDevice@@@Z");
+    u64 time = (u64)(now_ns() / 1e9 * 4294967296.); // the engine's seconds
     memset(&M8(info), 0, 0x100);
-    guest_call(lock, {info, 0, 0, 0, device}, tex);
-    GLuint id = texture(info, PF_Masked);
+    guest_call(lock, {info, (u32)time, (u32)(time >> 32), 0, device}, tex);
+    return info;
+}
+GLuint living_picture_of(u32 tex) { return texture(locked(tex), PF_Translucent | PF_NoSmooth); }
+GLuint picture_of(u32 tex, int &w, int &h) { // a copy for the menus, which the game cannot throw away
+    u32 info = locked(tex);
+    GLuint id = texture(info, PF_Masked | PF_NoSmooth);
     w = M32(info + T_USize), h = M32(info + T_VSize);
     for (auto i = textures.begin(); i != textures.end(); ++i)
         if (i->second.id == id) {

@@ -14,6 +14,7 @@ typedef u32 Color;                            // 0xRRGGBBAA
 void ui_onto(unsigned fbo, int x, int y, int w, int h); // where it all goes: the window itself, at its full sharpness
 float ui_fineness();                                       // points there for each of our units
 void ui_begin();
+void ui_fire(const char *name, float x, float y, float w, float h); // one of the game's living textures
 void ui_add(bool on); // light added to what is there: black is clear
 void ui_end();
 void ui_show(unsigned to, int x, int y, int w, int h, int all_w, int all_h, float bright); // the finished picture, in the window; bright: 0.5 is as the game drew it
