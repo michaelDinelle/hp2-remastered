@@ -271,6 +271,7 @@ static void move(double x, double y) {
 
 // COS_SCRIPT=file: input for tests. Lines "milliseconds command": key V, press V, release V, click, mouse DX DY,
 // at X Y, text ..., exec CONSOLE COMMAND, shot FILE, quit
+static void pad_button(int b, bool on);
 static void script() {
     static FILE *f = getenv("COS_SCRIPT") ? fopen(getenv("COS_SCRIPT"), "r") : nullptr;
     static char line[512];
@@ -322,6 +323,7 @@ static void script() {
         });
         else if (!strcmp(c, "take")) take(a);
         else if (!strcmp(c, "cut")) take(nullptr);
+        else if (!strcmp(c, "pad")) pad_button(atoi(a), strchr(a, ' ') && atoi(strchr(a, ' '))); // a controller's button and 1 or 0
         else if (!strcmp(c, "crash")) M32(0) = 1; // to see whether the report is good
         else if (!strcmp(c, "chapter")) { // chapter GSTATE070 Grounds_hub.unr: go there as the story does
             char st[32] = {}, map[64] = {};

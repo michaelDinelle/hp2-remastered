@@ -354,9 +354,26 @@ static GLuint texture(u32 info, u32 flags) {
             for (u32 i = 0; i < n; i++, s += 4)
                 px[i] = (u32)SDL_min(s[2] * 2, 255) | (u32)SDL_min(s[1] * 2, 255) << 8 | (u32)SDL_min(s[0] * 2, 255) << 16 |
                         (u32)SDL_min(s[3] * 2, 255) << 24;
+        } else if (format == 3) { // blocks of 4 x 4 points between two colors; unpacked here, because an iPad cannot
+            const u8 *s = &M8(data);
+            for (u32 by = 0; by < h; by += 4)
+                for (u32 bx = 0; bx < w; bx += 4, s += 8) {
+                    u32 a = s[0] | s[1] << 8, b = s[2] | s[3] << 8, c[4];
+                    auto part = [](u32 v, int k) { return k == 0 ? (v >> 11) * 255 / 31 : k == 1 ? (v >> 5 & 63) * 255 / 63 : (v & 31) * 255 / 31; };
+                    for (int i = 0; i < 4; i++) {
+                        c[i] = 0xff000000;
+                        for (int k = 0; k < 3; k++) {
+                            u32 x = part(a, k), y = part(b, k);
+                            c[i] |= (i == 0 ? x : i == 1 ? y : a > b ? (i == 2 ? 2 * x + y : x + 2 * y) / 3 : (x + y) / 2) << 8 * k;
+                        }
+                    }
+                    if (a <= b) c[3] = 0;
+                    for (u32 i = 0; i < 16; i++)
+                        if (by + i / 4 < h && bx + i % 4 < w) px[(by + i / 4) * w + bx + i % 4] = c[s[4 + i / 4] >> i % 4 * 2 & 3];
+                }
         } else {
             static bool told[256];
-            if (!told[format]) told[format] = true, logf_("picture format %d\n", format);
+            if (!told[format]) told[format] = true, logf_("unknown picture format %d\n", format); // it shows in bright pink, and tests look for this line
             for (u32 i = 0; i < n; i++) px[i] = 0xffff00ff;
         }
         if (static const char *to = getenv("COS_FONTS"); to && !m && M32(info) && is_a(M32(M32(info) + 0x18), "Font")) {
@@ -572,18 +589,6 @@ REPLACE(ren_Unlock, (u32 o, u32 last) {
     now = {};
 })
 static void show() {
-    if (!shot.empty()) {
-        std::vector<u32> p(canvas_w * canvas_h);
-        glReadPixels(0, 0, canvas_w, canvas_h, GL_RGBA, GL_UNSIGNED_BYTE, p.data());
-        SDL_Surface *s = SDL_CreateSurface(canvas_w, canvas_h, SDL_PIXELFORMAT_XRGB8888);
-        for (int y = 0; y < canvas_h; y++)
-            for (int x = 0; x < canvas_w; x++) {
-                u32 c = p[(canvas_h - 1 - y) * canvas_w + x];
-                ((u32 *)((char *)s->pixels + y * s->pitch))[x] = (c & 255) << 16 | (c & 0xff00) | (c >> 16 & 255);
-            }
-        SDL_SaveBMP(s, shot.c_str()), SDL_DestroySurface(s);
-        shot.clear();
-    }
     static bool count = getenv("COS_FPS");
     static u64 from = now_ns();
     static int pictures;
@@ -595,6 +600,20 @@ static void show() {
         ui_show(screen(), (w - vw) / 2, (h - vh) / 2, vw, vh, w, h, settings.bright);
         ui_onto(screen(), (w - vw) / 2, (h - vh) / 2, vw, vh);
         menu_draw();
+    }
+    if (!shot.empty()) { // what is seen, menus and all
+        int canvas_w = ::canvas_w, canvas_h = ::canvas_h;
+        if (!hidden) SDL_GetWindowSizeInPixels(window, &canvas_w, &canvas_h);
+        std::vector<u32> p(canvas_w * canvas_h);
+        glReadPixels(0, 0, canvas_w, canvas_h, GL_RGBA, GL_UNSIGNED_BYTE, p.data());
+        SDL_Surface *s = SDL_CreateSurface(canvas_w, canvas_h, SDL_PIXELFORMAT_XRGB8888);
+        for (int y = 0; y < canvas_h; y++)
+            for (int x = 0; x < canvas_w; x++) {
+                u32 c = p[(canvas_h - 1 - y) * canvas_w + x];
+                ((u32 *)((char *)s->pixels + y * s->pitch))[x] = (c & 255) << 16 | (c & 0xff00) | (c >> 16 & 255);
+            }
+        SDL_SaveBMP(s, shot.c_str()), SDL_DestroySurface(s);
+        shot.clear();
     }
     Unlocked u;
     SDL_GL_SwapWindow(window);

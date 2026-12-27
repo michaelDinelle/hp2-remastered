@@ -18,7 +18,7 @@ def play(level):
     except subprocess.TimeoutExpired as e:
         text, code = (e.stderr or b'').decode('utf-8', 'replace'), 'too slow'
     (out / f'{name}.log').write_text(text)
-    bad = next((x for x in text.splitlines() if x.startswith(('FATAL', 'crash:'))), '')
+    bad = next((x for x in text.splitlines() if x.startswith(('FATAL', 'crash:', 'unknown'))), '')
     return name, code, bad
 
 
