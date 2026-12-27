@@ -31,6 +31,7 @@ static std::string question;
 static std::function<void()> yes;
 static float seconds() { return now_ns() / 1e9f; }
 bool menu_open() { return page != NONE; }
+bool behind_title() { return titled && page != NONE; }
 
 // --- pictures of ours ---
 static std::string art_dir() {
@@ -207,12 +208,14 @@ static void back() {
     show(depth > 0 ? behind[--depth & 3] : NONE);
     hot = was;
 }
+static float curtain; // since when a new level is on its way: the old one must not blink through
 static void close_all() { depth = 0, page = NONE, titled = false, view.on = false; }
 static void ask(const std::string &q, std::function<void()> f) { question = q, yes = f, go(ASK), hot = 1; }
 static void travel(const char *level) {
     if (u32 b = book())
         if (flag(b, "bIsOpen")) run(b, "CloseBook");
     run(console(), "ChangeLevel", {{"lev", 0, level}, {"flag", 0}});
+    curtain = seconds();
 }
 static void new_game() {
     find_slots();
@@ -230,6 +233,7 @@ static void load(int n) {
     close_all();
     if (u32 b = book())
         if (flag(b, "bIsOpen")) run(b, "CloseBook");
+    curtain = seconds();
     console("LoadGame 0");
 }
 void open_options() { depth = 0, page = NONE, go(OPTIONS); }
@@ -522,6 +526,7 @@ static void scene_words() { // what is said, in the middle and clear of the edge
     hurrying = false;
 }
 void menu_draw() {
+    if (curtain && !conjuring && seconds() - curtain < 4) return ui_begin(), ui_rect(0, 0, width, 480, 0x000000ff), ui_end();
     if (page == NONE) {
         ui_begin();
         if (conjuring) conjured();
@@ -613,7 +618,7 @@ void menu_tick() { // before every picture
     static u32 level;
     static bool playing;
     u32 h = player(), now = obj(h, "Level");
-    if (now && now != level) level = now, playing = false, apply();
+    if (now && now != level) level = now, playing = false, curtain = 0, apply();
     if (titled && h) {
         title_camera();
         set_flag(h, "bHidden", true);

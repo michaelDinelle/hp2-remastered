@@ -6,6 +6,7 @@
 #include "menu.h"
 #include "video.h"
 #include "gl.h"
+#include "native.h"
 #include <unordered_map>
 #include <unordered_set>
 
@@ -49,6 +50,7 @@ static State now;
 static Plane flash_scale, flash_fog;
 static std::string shot;
 
+static bool by_hand;
 static GLuint compile(GLenum kind, const char *src) {
     GLuint s = glCreateShader(kind);
     glShaderSource(s, 1, &src, nullptr);
@@ -69,6 +71,7 @@ static void start_gl() {
     if (!context) fatal("no OpenGL: %s", SDL_GetError());
     SDL_GL_SetSwapInterval(hidden ? 0 : 1);
     logf_("drawing with %s\n", glGetString(GL_RENDERER));
+    by_hand = getenv("COS_SLOW") || strstr((const char *)glGetString(GL_RENDERER), "Software"); // simulators have no graphics chip
     GLuint v = compile(GL_VERTEX_SHADER, GLSL R"(layout(location=0) in vec4 p; layout(location=1) in vec4 c; layout(location=2) in vec4 f;
 layout(location=3) in vec4 a; layout(location=4) in vec4 b;
 out vec4 color, fog, ta, tb;
@@ -111,6 +114,8 @@ static void size_canvas() {
         scale = 1;
     else if (asked)
         scale = atoi(asked);
+    else if (by_hand)
+        scale = 1;
     else if (!hidden) { // as sharp as the window
         int w, h;
         SDL_GetWindowSizeInPixels(window, &w, &h);
@@ -125,7 +130,7 @@ static void size_canvas() {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     GLint window_buffer; // on an iPad the one that is bound is the one that is shown
     glGetIntegerv(GL_RENDERBUFFER_BINDING, &window_buffer);
-    int samples = old_look ? 0 : 4;
+    int samples = old_look || by_hand ? 0 : 4;
     glBindRenderbuffer(GL_RENDERBUFFER, world_color), glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_RGBA8, w, h);
     glBindRenderbuffer(GL_RENDERBUFFER, world_depth), glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_DEPTH_COMPONENT32F, w, h);
     glBindRenderbuffer(GL_RENDERBUFFER, window_buffer);
@@ -306,7 +311,7 @@ static GLuint texture(u32 info, u32 flags) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, smooth ? GL_LINEAR : GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, done > 1 ? GL_LINEAR_MIPMAP_LINEAR : smooth ? GL_LINEAR : GL_NEAREST);
     if (format == 1) glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE), glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    else if (done > 1) glTexParameterf(GL_TEXTURE_2D, 0x84FE, 8);
+    else if (done > 1 && !by_hand) glTexParameterf(GL_TEXTURE_2D, 0x84FE, 8);
     M32(info + T_Bits) &= ~0x10u;
     return t.id;
 }
@@ -441,15 +446,52 @@ void to_picture(float &x, float &y) { // from the window's points to the 480 lin
     float k = SDL_max((float)width / w, (float)height / h);
     x = (x - w / 2.f) * k + width / 2.f, y = (y - h / 2.f) * k + height / 2.f;
 }
-REPLACE(ren_Unlock, (u32 o, u32 show) {
-    if (!show) return flush();
+// Behind the start menu a slow machine gets one picture of the castle instead of a film, so that the menu stays quick.
+static Picture still;
+static float slowness; // milliseconds from one picture to the next there
+static void keep_still() {
+    static u64 last, first;
+    if (!behind_title() || filming()) return void(last = first = 0), drop_picture(still);
+    u64 t = now_ns();
+    if (!first) first = t;
+    if (last) slowness = slowness ? slowness * .9f + (t - last) / 1e7f : (t - last) / 1e6f;
+    last = t;
+    if (still.id && (still.w != canvas_w || still.h != canvas_h)) drop_picture(still);
+    if (still.id || t - first < 3500000000 || (!by_hand && slowness < 30)) return; // after it has faded in
+    logf_("a still picture behind the menu: %.0f ms for each\n", slowness);
+    still = make_picture(nullptr, canvas_w, canvas_h, true);
+    glBindFramebuffer(GL_FRAMEBUFFER, canvas), glBindTexture(GL_TEXTURE_2D, still.id);
+    glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, canvas_w, canvas_h);
+}
+static void on_top();
+static void show();
+void engine_draw(Ctx *c) { // the engine wants a new picture of the world
+    if (!still.id || !behind_title()) return engine_draw_game(c);
+    c->r[ESP] += 4 + 16;
+    int w = canvas_w;
+    size_canvas();
+    if (w != canvas_w) return drop_picture(still);
+    ui_begin();
+    glDisable(GL_BLEND);
+    ui_picture(still, 0, 0, width, height, ~0u, 0, 1, 1, 0);
+    ui_end();
+    on_top(), show();
+}
+static void on_top() {
+    menu_tick();
+    ui_brightness(settings.bright);
+    menu_draw();
+    now = {};
+}
+REPLACE(ren_Unlock, (u32 o, u32 last) {
+    if (!last) return flush();
     finish();
-    {
-        menu_tick();
-        ui_brightness(settings.bright);
-        menu_draw();
-        now = {};
-    }
+    keep_still();
+    on_top();
+    film_picture(canvas_w, canvas_h);
+    show();
+})
+static void show() {
     if (!shot.empty()) {
         std::vector<u32> p(canvas_w * canvas_h);
         glReadPixels(0, 0, canvas_w, canvas_h, GL_RGBA, GL_UNSIGNED_BYTE, p.data());
@@ -462,7 +504,6 @@ REPLACE(ren_Unlock, (u32 o, u32 show) {
         SDL_SaveBMP(s, shot.c_str()), SDL_DestroySurface(s);
         shot.clear();
     }
-    film_picture(canvas_w, canvas_h);
     static bool count = getenv("COS_FPS");
     static u64 from = now_ns();
     static int pictures;
@@ -475,7 +516,7 @@ REPLACE(ren_Unlock, (u32 o, u32 show) {
     }
     Unlocked u;
     SDL_GL_SwapWindow(window);
-})
+}
 REPLACE(ren_ClearZ, (u32, u32 frame) {
     flush();
     glDepthMask(GL_TRUE);

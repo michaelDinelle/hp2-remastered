@@ -1,5 +1,6 @@
 // Our own menus: the start of the game, loading, options.
 #pragma once
+bool behind_title(); // only the start menu is there, no game
 #include "rt.h"
 enum MenuKey { M_UP, M_DOWN, M_LEFT, M_RIGHT, M_OK, M_BACK, M_NEXT, M_PREV };
 void init_menu();
