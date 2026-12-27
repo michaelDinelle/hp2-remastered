@@ -1,4 +1,5 @@
 #include "menu.h"
+#include "gl.h"
 #include "touch.h"
 #include "script.h"
 #include "ui.h"
@@ -46,24 +47,25 @@ const Picture &our_picture(const char *name) {
         if (SDL_Surface *s = SDL_LoadPNG((art_dir() + name).c_str())) {
             SDL_Surface *c = SDL_ConvertSurface(s, SDL_PIXELFORMAT_ABGR8888);
             i->second = make_picture(c->pixels, c->w, c->h);
+            glTexParameterf(GL_TEXTURE_2D, 0x84FE, 16); // it turns: narrow does not mean small
             SDL_DestroySurface(s), SDL_DestroySurface(c);
         }
     return i->second;
 }
 void butterfly(float x, float y, float size, float turn, Color c = 0xffffffff) { // x, y: its middle; turn: around its long axis
-    extern int canvas_h;
     const Picture &p = our_picture("butterfly.png"); // the ribs' front, the ribs' sides, the glass
     float co = cosf(turn), si = sinf(turn), thick = size * .068f, near = co < 0 ? -thick : thick;
     auto layer = [&](float z, int cell, float light) {
-        float w = size * co;
+        float w = size * (fabsf(co) < .07f ? copysignf(.07f, co) : co); // from the edge it is still a slab
         auto lit = [&](int k) { return (u32)SDL_min((c >> k & 255) * light, 255.f) << k; };
         ui_picture(p, x + z * si - w / 2, y - size / 2, w, size, lit(24) | lit(16) | lit(8) | (c & 255), (cell + .01f) / 3, 0, (cell + .99f) / 3, 1);
     };
-    int n = SDL_clamp((int)(thick * fabsf(si) * canvas_h / 480 * 1.4f), 2, 48); // so many slices of metal in each half, the glass nearer to the front
-    for (int i = 0; i < n; i++) layer(-near + near * i / n, 1, .5f + .35f * i / n);
+    float side = 1 + .3f * fabsf(si);
+    int n = SDL_clamp((int)(thick * fabsf(si) * ui_fineness() * 1.4f), 2, 48); // so many slices of metal in each half, the glass nearer to the front
+    for (int i = 0; i < n; i++) layer(-near + near * i / n, 1, (.6f + .35f * i / n) * side);
     for (int i = 0; i < n; i++) {
         if (i == n / 2) layer(near / 2, 2, .85f + .4f * fabsf(co));
-        layer(near * i / n, 1, .85f + .3f * i / n);
+        layer(near * i / n, 1, (.95f + .3f * i / n) * side);
     }
     layer(near, 0, .8f + .3f * SDL_max(0.f, cosf((co < 0 ? turn + (float)M_PI : turn) + .5f)));
 }
@@ -561,7 +563,7 @@ void menu_draw() {
         }
         Box b = row_box(hot);
         glide += (b.y + 17 - glide) * (fabsf(glide - b.y) > 200 ? 1 : .25f); // it flies from row to row
-        butterfly(b.x - 18, glide, 24, spin());
+        butterfly(b.x - 21, glide, 32, spin());
         ui_text(rows[hot].help, 13, LEFT_X, 456, LEFT, QUIET, 0, ITALIC);
     } else {
         if (page == ASK) ui_blur(.85f * in);

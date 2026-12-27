@@ -11,6 +11,8 @@ void drop_picture(Picture &p);
 enum { LEFT, CENTER, RIGHT };
 enum { BOOK, BOLD, ITALIC, TITLE };           // styles of letters
 typedef u32 Color;                            // 0xRRGGBBAA
+void ui_onto(unsigned fbo, int x, int y, int w, int h); // where it all goes: the window itself, at its full sharpness
+float ui_fineness();                                       // points there for each of our units
 void ui_begin();
 void ui_add(bool on); // light added to what is there: black is clear
 void ui_end();

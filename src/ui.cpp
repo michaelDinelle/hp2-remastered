@@ -43,9 +43,15 @@ void main() {
     glEnableVertexAttribArray(0), glVertexAttribPointer(0, 4, GL_FLOAT, 0, sizeof(Corner), nullptr);
     glEnableVertexAttribArray(1), glVertexAttribPointer(1, 4, GL_UNSIGNED_BYTE, 1, sizeof(Corner), (void *)16);
 }
+static struct {
+    GLuint fbo;
+    int x, y, w, h;
+} onto;
+void ui_onto(unsigned fbo, int x, int y, int w, int h) { onto = {fbo, x, y, w, h}; }
+float ui_fineness() { return onto.h / 480.f; }
 void ui_begin() {
     if (!program) start();
-    glBindFramebuffer(GL_FRAMEBUFFER, canvas), glViewport(0, 0, canvas_w, canvas_h);
+    glBindFramebuffer(GL_FRAMEBUFFER, onto.fbo), glViewport(onto.x, onto.y, onto.w, onto.h);
     glUseProgram(program), glBindVertexArray(vao), glBindBuffer(GL_ARRAY_BUFFER, vbo);
     glDisable(GL_DEPTH_TEST), glDepthMask(GL_FALSE), glEnable(GL_BLEND);
     glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE);
@@ -102,7 +108,7 @@ struct Line {
 static std::map<std::pair<std::string, int>, Line> lines;
 static const Line &line(const std::string &s, float size, int style) {
     static u32 now;
-    float by = canvas_h / 480.f;
+    float by = ui_fineness();
     int px = (int)(size * by + .5f);
     auto [i, fresh] = lines.try_emplace({s, px * 8 + style});
     if (fresh) {

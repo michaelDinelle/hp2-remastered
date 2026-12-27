@@ -559,17 +559,17 @@ void to_picture(float &x, float &y) { // from the window's points to the 480 lin
     x = (x - w / 2.f) * k + width / 2.f, y = (y - h / 2.f) * k + height / 2.f;
 }
 static void show();
-static void on_top() {
-    menu_tick();
-    menu_draw();
-    now = {};
-}
 REPLACE(ren_Unlock, (u32 o, u32 last) {
     if (!last) return flush();
     finish();
-    on_top();
-    film_picture(canvas_w, canvas_h);
+    menu_tick();
+    if (hidden) {
+        ui_onto(canvas, 0, 0, canvas_w, canvas_h);
+        menu_draw();
+        film_picture(canvas_w, canvas_h);
+    }
     show();
+    now = {};
 })
 static void show() {
     if (!shot.empty()) {
@@ -593,6 +593,8 @@ static void show() {
         SDL_GetWindowSizeInPixels(window, &w, &h);
         int vw = SDL_min(w, h * width / height), vh = SDL_min(h, w * height / width); // whole, whatever form the window has
         ui_show(screen(), (w - vw) / 2, (h - vh) / 2, vw, vh, w, h, settings.bright);
+        ui_onto(screen(), (w - vw) / 2, (h - vh) / 2, vw, vh);
+        menu_draw();
     }
     Unlocked u;
     SDL_GL_SwapWindow(window);
