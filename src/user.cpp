@@ -307,6 +307,7 @@ static void script() {
         else if (!strcmp(c, "press")) key(x, true);
         else if (!strcmp(c, "release")) key(x, false);
         else if (!strcmp(c, "click")) button(x, true), up.push_back({t + 80000000, -x - 1});
+        else if (!strcmp(c, "hold") || !strcmp(c, "let")) button(x, *c == 'h');
         else if (!strcmp(c, "mouse")) move(mouse_x + x, mouse_y + y);
         else if (!strcmp(c, "at")) move(x, y);
         else if (!strcmp(c, "text")) for (; *a; a++) post(focus, WM_CHAR, *a, 1);
