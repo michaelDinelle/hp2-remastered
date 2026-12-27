@@ -442,6 +442,13 @@ static u32 make_config() {
 static void set(const char *lib, const char *name, u32 v) {
     if (u32 a = export_addr(lib, name)) M32(a) = v;
 }
+static u32 the_engine;
+void console(const char *command) {
+    u32 text = gwide(command);
+    // Exec belongs to the second of the engine's two tables of functions
+    guest_call(export_addr("Engine", "?Exec@UGameEngine@@UAEHPBGAAVFOutputDevice@@@Z"), {text, M32(core("?GLog@@3PAVFOutputDevice@@A"))}, the_engine + 0x28);
+    gfree(text);
+}
 void launch(const std::string &command_line) {
     for (const char *l : {"Core", "Engine", "Window"}) load_library(l);
     set("Core", "?hInstance@@3PAUHINSTANCE__@@A", 0x400000);
@@ -466,7 +473,7 @@ void launch(const std::string &command_line) {
     u32 outer = guest_call(core("?GetTransientPackage@UObject@@SAPAVUPackage@@XZ"), {});
     u32 engine = guest_call(core("?StaticConstructObject@UObject@@SAPAV1@PAVUClass@@PAV1@VFName@@K1PAVFOutputDevice@@@Z"),
                             {cls, outer, 0, 0, 0, M32(core("?GError@@3PAVFOutputDeviceError@@A"))});
-    logf_("engine object %#x\n", engine);
+    the_engine = engine;
     guest_call(export_addr("Engine", "?Init@UGameEngine@@UAEXXZ"), {}, engine);
     logf_("the engine runs\n");
 

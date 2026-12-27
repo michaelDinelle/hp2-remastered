@@ -1,0 +1,22 @@
+# library, function of the original, our function in its place
+D3DDrv ?GetStats@UD3DRenderDevice@@UAEXPAG@Z ren_GetStats
+D3DDrv ?ClearZ@UD3DRenderDevice@@UAEXPAUFSceneNode@@@Z ren_ClearZ
+D3DDrv ?ReadPixels@UD3DRenderDevice@@UAEXPAVFColor@@@Z ren_ReadPixels
+D3DDrv ?DrawTriangles@UD3DRenderDevice@@UAEXPAUFSceneNode@@AAUFTextureInfo@@PAPAUFTransTexture@@HPAGHKPAVFSpanBuffer@@@Z ren_DrawTriangles
+D3DDrv ?Exit@UD3DRenderDevice@@UAEXXZ ren_Exit
+D3DDrv ?SetRes@UD3DRenderDevice@@UAEHHHHH@Z ren_SetRes
+D3DDrv ?EndFlash@UD3DRenderDevice@@UAEXXZ ren_EndFlash
+D3DDrv ?GetOsSurface@UD3DRenderDevice@@UAEPAXPAX_N@Z ren_GetOsSurface
+D3DDrv ?Flush@UD3DRenderDevice@@UAEXH@Z ren_Flush
+D3DDrv ?PopHit@UD3DRenderDevice@@UAEXHH@Z ren_PopHit
+D3DDrv ?Unlock@UD3DRenderDevice@@UAEXH@Z ren_Unlock
+D3DDrv ?Init@UD3DRenderDevice@@UAEHPAVUViewport@@HHHH@Z ren_Init
+D3DDrv ?PrecacheTexture@UD3DRenderDevice@@UAEXAAUFTextureInfo@@K@Z ren_PrecacheTexture
+D3DDrv ?Lock@UD3DRenderDevice@@UAEXVFPlane@@00KPAEPAH@Z ren_Lock
+D3DDrv ?Draw2DLine@UD3DRenderDevice@@UAEXPAUFSceneNode@@VFPlane@@KVFVector@@2@Z ren_Draw2DLine
+D3DDrv ?DrawTile@UD3DRenderDevice@@UAEXPAUFSceneNode@@AAUFTextureInfo@@MMMMMMMMPAVFSpanBuffer@@MVFPlane@@3K@Z ren_DrawTile
+D3DDrv ?ShutdownAfterError@UD3DRenderDevice@@UAEXXZ ren_ShutdownAfterError
+D3DDrv ?Draw2DPoint@UD3DRenderDevice@@UAEXPAUFSceneNode@@VFPlane@@KMMMMM@Z ren_Draw2DPoint
+D3DDrv ?Exec@UD3DRenderDevice@@UAEHPBGAAVFOutputDevice@@@Z ren_Exec
+D3DDrv ?DrawComplexSurface@UD3DRenderDevice@@UAEXPAUFSceneNode@@AAUFSurfaceInfo@@AAUFSurfaceFacet@@KE@Z ren_DrawComplexSurface
+D3DDrv ?PushHit@UD3DRenderDevice@@UAEXPBEH@Z ren_PushHit

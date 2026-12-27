@@ -1,4 +1,426 @@
+// The engine's graphics driver. It takes the place of the functions of D3DDrv.dll, whose object and settings stay.
+// What it is given: walls with their light (DrawComplexSurface), bodies (DrawTriangles) and flat pictures (DrawTile),
+// all already placed on the screen, with the distance of every point.
 #include "rt.h"
 #include "video.h"
-void screenshot(const char *) {}
-void console(const char *) {}
+#define GL_SILENCE_DEPRECATION
+#include <OpenGL/gl3.h>
+#include <unordered_map>
+
+enum { // how a surface is drawn: Unreal's PolyFlags
+    PF_Invisible = 1, PF_Masked = 2, PF_Translucent = 4, PF_Modulated = 0x40, PF_NoSmooth = 0x800,
+    PF_Shade = 0x800000, PF_Highlighted = 0x10000000, PF_Fog = 0x40000000, PF_Occlude = 0x80000000u
+};
+struct Plane {
+    float x, y, z, w;
+};
+struct Vector {
+    float x, y, z;
+};
+struct Vertex {
+    float x, y, z, w; // on the screen from -1 to 1, times the distance w
+    u32 color, fog;
+    float uv[4][2]; // picture, light, macro picture, fog
+};
+struct State {
+    u32 flags = 0, tex[4] = {};
+    bool operator==(const State &) const = default;
+};
+
+static u32 device, viewport; // the engine's objects
+static int width = 640, height = 480, scale = 2;
+static SDL_GLContext context;
+static GLuint program, vao, vbo, canvas, canvas_color, canvas_depth, u_use, white;
+static int canvas_w, canvas_h;
+static std::vector<Vertex> batch;
+static State now;
+static Plane flash_scale, flash_fog;
+static std::string shot;
+
+static GLuint compile(GLenum kind, const char *src) {
+    GLuint s = glCreateShader(kind);
+    glShaderSource(s, 1, &src, nullptr);
+    glCompileShader(s);
+    GLint ok;
+    glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
+    if (!ok) {
+        char b[2000];
+        glGetShaderInfoLog(s, sizeof b, nullptr, b);
+        fatal("shader: %s", b);
+    }
+    return s;
+}
+static void start_gl() {
+    if (context) return;
+    make_window(width, height);
+    context = SDL_GL_CreateContext(window);
+    if (!context) fatal("no OpenGL: %s", SDL_GetError());
+    SDL_GL_SetSwapInterval(hidden ? 0 : 1);
+    logf_("drawing with %s\n", glGetString(GL_RENDERER));
+    GLuint v = compile(GL_VERTEX_SHADER, R"(#version 410
+layout(location=0) in vec4 p; layout(location=1) in vec4 c; layout(location=2) in vec4 f;
+layout(location=3) in vec4 a; layout(location=4) in vec4 b;
+out vec4 color, fog, ta, tb;
+void main() { gl_Position = p; color = c; fog = f; ta = a; tb = b; })");
+    GLuint f = compile(GL_FRAGMENT_SHADER, R"(#version 410
+uniform sampler2D t0, t1, t2, t3; uniform ivec4 use; // light, macro picture, fog; .w: leave out clear points
+in vec4 color, fog, ta, tb; out vec4 o;
+void main() {
+    vec4 t = texture(t0, ta.xy);
+    if (use.w != 0 && t.a < 0.5) discard;
+    o = t * color;
+    if (use.y != 0) o.rgb *= texture(t2, tb.xy).rgb * 2.0;
+    if (use.x != 0) o.rgb *= texture(t1, ta.zw).rgb * 2.0;
+    if (use.z != 0) { vec4 g = texture(t3, tb.zw); o.rgb = o.rgb * (1.0 - g.a) + g.rgb; }
+    o.rgb += fog.rgb;
+})");
+    program = glCreateProgram();
+    glAttachShader(program, v), glAttachShader(program, f), glLinkProgram(program);
+    glUseProgram(program);
+    for (int i = 0; i < 4; i++) {
+        char n[] = {'t', (char)('0' + i), 0};
+        glUniform1i(glGetUniformLocation(program, n), i);
+    }
+    u_use = glGetUniformLocation(program, "use");
+    glGenVertexArrays(1, &vao), glBindVertexArray(vao);
+    glGenBuffers(1, &vbo), glBindBuffer(GL_ARRAY_BUFFER, vbo);
+    auto at = [](int i, int n, GLenum t, size_t o) {
+        glEnableVertexAttribArray(i);
+        glVertexAttribPointer(i, n, t, t == GL_UNSIGNED_BYTE, sizeof(Vertex), (void *)o);
+    };
+    at(0, 4, GL_FLOAT, 0), at(1, 4, GL_UNSIGNED_BYTE, offsetof(Vertex, color)), at(2, 4, GL_UNSIGNED_BYTE, offsetof(Vertex, fog));
+    at(3, 4, GL_FLOAT, offsetof(Vertex, uv)), at(4, 4, GL_FLOAT, offsetof(Vertex, uv) + 16);
+    glGenTextures(1, &white), glBindTexture(GL_TEXTURE_2D, white);
+    u32 w = ~0u;
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, &w);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+}
+static void size_canvas() {
+    int w = width * scale, h = height * scale;
+    if (canvas && w == canvas_w && h == canvas_h) return;
+    canvas_w = w, canvas_h = h;
+    if (!canvas) glGenFramebuffers(1, &canvas), glGenTextures(1, &canvas_color), glGenRenderbuffers(1, &canvas_depth);
+    glBindTexture(GL_TEXTURE_2D, canvas_color);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glBindRenderbuffer(GL_RENDERBUFFER, canvas_depth);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT32F, w, h);
+    glBindFramebuffer(GL_FRAMEBUFFER, canvas);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, canvas_color, 0);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, canvas_depth);
+}
+
+static void flush() {
+    if (batch.empty()) return;
+    u32 f = now.flags;
+    if (f & PF_Invisible)
+        glEnable(GL_BLEND), glBlendFunc(GL_ZERO, GL_ONE);
+    else if ((f & (PF_Shade | PF_Modulated)) == (PF_Shade | PF_Modulated))
+        glEnable(GL_BLEND), glBlendFunc(GL_ONE_MINUS_SRC_ALPHA, GL_SRC_ALPHA);
+    else if (f & PF_Highlighted)
+        glEnable(GL_BLEND), glBlendFunc(f & PF_Translucent ? GL_SRC_ALPHA : GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    else if (f & PF_Translucent)
+        glEnable(GL_BLEND), glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_COLOR);
+    else if (f & PF_Modulated)
+        glEnable(GL_BLEND), glBlendFunc(GL_DST_COLOR, GL_SRC_COLOR);
+    else
+        glDisable(GL_BLEND);
+    glDepthMask((f & PF_Occlude) != 0);
+    glUniform4i(u_use, now.tex[1] != 0, now.tex[2] != 0, now.tex[3] != 0, (f & PF_Masked) != 0);
+    for (int i = 0; i < 4; i++)
+        if (now.tex[i]) glActiveTexture(GL_TEXTURE0 + i), glBindTexture(GL_TEXTURE_2D, now.tex[i]);
+    glBufferData(GL_ARRAY_BUFFER, batch.size() * sizeof(Vertex), batch.data(), GL_STREAM_DRAW);
+    glDrawArrays(GL_TRIANGLES, 0, (GLsizei)batch.size());
+    batch.clear();
+}
+static void use(State s) { // the flags as the original driver tidied them
+    if ((s.flags & 0x40000044) != 0x40000000) s.flags &= ~PF_Fog;
+    if (!(s.flags & (PF_Highlighted | PF_Modulated | PF_Translucent)))
+        s.flags |= PF_Occlude;
+    else if (s.flags & PF_Translucent)
+        s.flags &= ~PF_Masked;
+    s.flags &= PF_Invisible | PF_Masked | PF_Translucent | PF_Modulated | PF_NoSmooth | PF_Shade | PF_Highlighted | PF_Fog | PF_Occlude;
+    if (!s.tex[0]) s.tex[0] = white;
+    if (s == now) return;
+    flush();
+    now = s;
+}
+
+// --- pictures ---
+struct Texture {
+    GLuint id = 0;
+    u32 seen = 0;
+};
+static std::unordered_map<u64, Texture> textures;
+enum { T_Texture, T_CacheID = 4, T_Pan = 0x14, T_MaxColor = 0x20, T_Format = 0x24, T_UScale = 0x28, T_VScale = 0x2c, T_USize = 0x30,
+       T_VSize = 0x34, T_NumMips = 0x40, T_Palette = 0x48, T_Bits = 0x4c, T_Mips = 0x50 };
+static GLuint texture(u32 info, u32 flags) {
+    if (!info) return 0;
+    bool masked = flags & PF_Masked, smooth = !(flags & PF_NoSmooth);
+    u32 format = M8(info + T_Format);
+    u64 key = M64(info + T_CacheID) * 4 + masked * 2 + smooth;
+    Texture &t = textures[key];
+    bool fresh = !t.id, changed = M32(info + T_Bits) & 0x10 || (format == 1 && M32(info + T_MaxColor) && M32(M32(info + T_MaxColor)) == ~0u);
+    if (!fresh && !changed) return t.id;
+    if (fresh) glGenTextures(1, &t.id);
+    flush();
+    glActiveTexture(GL_TEXTURE0), glBindTexture(GL_TEXTURE_2D, t.id);
+    static std::vector<u32> px;
+    u32 mips = M32(info + T_NumMips), done = 0;
+    for (u32 m = 0; m < mips; m++) {
+        u32 mip = M32(info + T_Mips + 4 * m);
+        if (!mip || !M32(mip)) break;
+        u32 data = M32(mip), w = M32(mip + 4), h = M32(mip + 8), n = w * h;
+        if (!n || w > 4096 || h > 4096) break;
+        if (format == 3) {
+            glCompressedTexImage2D(GL_TEXTURE_2D, m, 0x83F1, w, h, 0, ((w + 3) / 4) * ((h + 3) / 4) * 8, &M8(data));
+            done++;
+            continue;
+        }
+        px.resize(n);
+        if (format == 0) {
+            u32 pal[256], p = M32(info + T_Palette);
+            if (!p) break;
+            memcpy(pal, &M8(p), sizeof pal);
+            bool alpha = pal[128] >> 24 != 0xff; // some of KnowWonder's pictures have real transparency
+            for (u32 i = 0; i < 256 && !alpha; i++) pal[i] |= 0xff000000;
+            if (masked) pal[0] = 0;
+            const u8 *s = &M8(data);
+            for (u32 i = 0; i < n; i++) px[i] = pal[s[i]];
+        } else if (format == 1) { // light: blue, green, red with 7 bits each
+            const u8 *s = &M8(data);
+            for (u32 i = 0; i < n; i++, s += 4)
+                px[i] = (u32)SDL_min(s[2] * 2, 255) | (u32)SDL_min(s[1] * 2, 255) << 8 | (u32)SDL_min(s[0] * 2, 255) << 16 |
+                        (u32)SDL_min(s[3] * 2, 255) << 24;
+        } else {
+            static bool told[256];
+            if (!told[format]) told[format] = true, logf_("picture format %d\n", format);
+            for (u32 i = 0; i < n; i++) px[i] = 0xffff00ff;
+        }
+        glTexImage2D(GL_TEXTURE_2D, m, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+        done++;
+    }
+    if (!done) {
+        u32 grey = 0xff808080;
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, &grey), done = 1;
+    }
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, done - 1);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, smooth ? GL_LINEAR : GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, done > 1 ? GL_LINEAR_MIPMAP_LINEAR : smooth ? GL_LINEAR : GL_NEAREST);
+    if (format == 1) glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE), glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    else if (done > 1) glTexParameterf(GL_TEXTURE_2D, 0x84FE, 8);
+    M32(info + T_Bits) &= ~0x10u;
+    return t.id;
+}
+static float over(u32 info, int size, int scl) { return 1 / (M32(info + size) * F32(info + scl)); }
+
+static u32 rgba(float r, float g, float b, float a) {
+    auto k = [](float v) { return (u32)(v <= 0 ? 0 : v >= 1 ? 255 : v * 255 + .5f); };
+    return k(r) | k(g) << 8 | k(b) << 16 | k(a) << 24;
+}
+enum { F_XB = 0xb0, F_YB = 0xb4, F_RProjZ = 0xe8 };
+// A point on the screen, rz = 1 / distance.
+static Vertex point(u32 frame, float x, float y, float rz) {
+    const float nearest = 1, farthest = 65536;
+    float w = 1 / rz;
+    Vertex v = {};
+    v.x = ((x + M32(frame + F_XB)) * 2 / width - 1) * w;
+    v.y = (1 - (y + M32(frame + F_YB)) * 2 / height) * w;
+    float depth = farthest / (farthest - nearest) * (1 - nearest * rz); // 0 near, 1 far
+    v.z = (depth * 2 - 1) * w;
+    v.w = w;
+    return v;
+}
+
+REPLACE(ren_Init, (u32 o, u32 view, s32 x, s32 y, s32 bytes, u32 full) -> u32 {
+    device = o, viewport = view;
+    M32(o + 0x34) = view;
+    const int flags[] = {0, 0, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0}; // what we can: fog maps, distance fog, volumes, shine, coronas, detail
+    for (int i = 0; i < 13; i++) M32(o + 0x48 + 4 * i) = flags[i];
+    return guest_call(M32(M32(o) + 4 * 25), {(u32)x, (u32)y, (u32)bytes, full}, o);
+})
+REPLACE(ren_SetRes, (u32 o, s32 x, s32 y, s32 bytes, u32 full) -> u32 {
+    logf_("resolution %dx%d\n", x, y);
+    if (x > 0 && y > 0) width = x, height = y;
+    start_gl();
+    guest_call(M32(M32(viewport) + 4 * 26), {0x10u, (u32)width, (u32)height, 4}, viewport); // ResizeViewport
+    size_canvas();
+    return 1;
+})
+REPLACE(ren_Exit, (u32) {})
+REPLACE(ren_ShutdownAfterError, (u32) {})
+REPLACE(ren_Flush, (u32, u32) {
+    if (!context) return;
+    flush();
+    for (auto &[k, t] : textures) glDeleteTextures(1, &t.id);
+    textures.clear();
+    now = {};
+})
+REPLACE(ren_Exec, (u32 o, u32 cmd, u32 ar) -> u32 { return 0; })
+REPLACE(ren_Lock, (u32 o, Plane fscale, Plane fog, Plane clear, u32 flags, u32 hit, u32 hit_size) {
+    flash_scale = fscale, flash_fog = fog;
+    size_canvas();
+    glBindFramebuffer(GL_FRAMEBUFFER, canvas);
+    glViewport(0, 0, canvas_w, canvas_h);
+    glDisable(GL_SCISSOR_TEST);
+    glEnable(GL_DEPTH_TEST), glDepthFunc(GL_LEQUAL), glDepthMask(GL_TRUE);
+    glClearColor(clear.x, clear.y, clear.z, 1);
+    glClear(GL_DEPTH_BUFFER_BIT | (flags & 1 ? GL_COLOR_BUFFER_BIT : 0));
+    glUseProgram(program), glBindVertexArray(vao), glBindBuffer(GL_ARRAY_BUFFER, vbo);
+    now = {};
+})
+REPLACE(ren_Unlock, (u32 o, u32 show) {
+    flush();
+    if (!shot.empty()) {
+        std::vector<u32> p(canvas_w * canvas_h);
+        glReadPixels(0, 0, canvas_w, canvas_h, GL_RGBA, GL_UNSIGNED_BYTE, p.data());
+        SDL_Surface *s = SDL_CreateSurface(canvas_w, canvas_h, SDL_PIXELFORMAT_XRGB8888);
+        for (int y = 0; y < canvas_h; y++)
+            for (int x = 0; x < canvas_w; x++) {
+                u32 c = p[(canvas_h - 1 - y) * canvas_w + x];
+                ((u32 *)((char *)s->pixels + y * s->pitch))[x] = (c & 255) << 16 | (c & 0xff00) | (c >> 16 & 255);
+            }
+        SDL_SaveBMP(s, shot.c_str()), SDL_DestroySurface(s);
+        shot.clear();
+    }
+    if (!show) return;
+    if (!hidden) {
+        int w, h;
+        SDL_GetWindowSizeInPixels(window, &w, &h);
+        int vw = SDL_min(w, h * width / height), vh = SDL_min(h, w * height / width);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, canvas), glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+        glClearColor(0, 0, 0, 1), glClear(GL_COLOR_BUFFER_BIT);
+        glBlitFramebuffer(0, 0, canvas_w, canvas_h, (w - vw) / 2, (h - vh) / 2, (w + vw) / 2, (h + vh) / 2, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+    }
+    Unlocked u;
+    SDL_GL_SwapWindow(window);
+})
+REPLACE(ren_ClearZ, (u32, u32 frame) {
+    flush();
+    glDepthMask(GL_TRUE);
+    glClear(GL_DEPTH_BUFFER_BIT);
+})
+REPLACE(ren_DrawComplexSurface, (u32 o, u32 frame, u32 surface, u32 facet, u32 flags, u32 alpha) {
+    u32 tex = M32(surface + 0xc), light = M32(surface + 0x10), macro = M32(surface + 0x14), fog = M32(surface + 0x1c);
+    if (!tex) return;
+    State s;
+    s.flags = flags;
+    s.tex[0] = texture(tex, flags), s.tex[1] = texture(light, 0), s.tex[2] = texture(macro, 0), s.tex[3] = texture(fog, 0);
+    use(s);
+    u32 c = 0xffffff | (alpha & 255) << 24;
+    if (!(flags & (PF_Translucent | PF_Highlighted | PF_Modulated))) c = ~0u;
+    const f32a *m = &F32(facet); // where the picture lies: a corner and its two directions
+    float us = over(tex, T_USize, T_UScale), vs = over(tex, T_VSize, T_VScale), lu = 0, lv = 0, mu = 0, mv = 0, fu = 0, fv = 0;
+    if (light) lu = over(light, T_USize, T_UScale), lv = over(light, T_VSize, T_VScale);
+    if (macro) mu = over(macro, T_USize, T_UScale), mv = over(macro, T_VSize, T_VScale);
+    if (fog) fu = over(fog, T_USize, T_UScale), fv = over(fog, T_VSize, T_VScale);
+    for (u32 poly = M32(facet + 0x64); poly; poly = M32(poly)) {
+        u32 n = M32(poly + 0xc);
+        Vertex first, last;
+        for (u32 i = 0; i < n; i++) {
+            u32 p = M32(poly + 0x10 + 4 * i);
+            Vertex v = point(frame, F32(p + 0x10), F32(p + 0x14), F32(p + 0x1c) * F32(frame + F_RProjZ));
+            float x = F32(p) - m[0], y = F32(p + 4) - m[1], z = F32(p + 8) - m[2];
+            float a = x * m[3] + y * m[4] + z * m[5], b = x * m[6] + y * m[7] + z * m[8];
+            v.color = c;
+            v.uv[0][0] = (a - F32(tex + T_Pan)) * us, v.uv[0][1] = (b - F32(tex + T_Pan + 4)) * vs;
+            if (light) // light is stored between the points of its picture
+                v.uv[1][0] = (a - F32(light + T_Pan) + .5f * F32(light + T_UScale)) * lu,
+                v.uv[1][1] = (b - F32(light + T_Pan + 4) + .5f * F32(light + T_VScale)) * lv;
+            if (macro) v.uv[2][0] = (a - F32(macro + T_Pan)) * mu, v.uv[2][1] = (b - F32(macro + T_Pan + 4)) * mv;
+            if (fog)
+                v.uv[3][0] = (a - F32(fog + T_Pan) + .5f * F32(fog + T_UScale)) * fu,
+                v.uv[3][1] = (b - F32(fog + T_Pan + 4) + .5f * F32(fog + T_VScale)) * fv;
+            if (i == 0) first = v;
+            else if (i > 1) batch.insert(batch.end(), {first, last, v});
+            last = v;
+        }
+    }
+})
+REPLACE(ren_DrawTriangles, (u32 o, u32 frame, u32 info, u32 pts, s32 n, u32 idx, s32 count, u32 flags, u32 span) {
+    State s;
+    s.flags = flags;
+    s.tex[0] = texture(info, flags);
+    use(s);
+    bool fogged = now.flags & PF_Fog;
+    float us = over(info, T_USize, T_UScale), vs = over(info, T_VSize, T_VScale), rp = F32(frame + F_RProjZ);
+    static std::vector<Vertex> v;
+    v.resize(n);
+    for (int i = 0; i < n; i++) {
+        u32 p = M32(pts + 4 * i);
+        v[i] = point(frame, F32(p + 0x10), F32(p + 0x14), F32(p + 0x1c) * rp);
+        v[i].color = flags & PF_Modulated ? ~0u : rgba(F32(p + 0x30), F32(p + 0x34), F32(p + 0x38), F32(p + 0x3c));
+        if (fogged) v[i].fog = rgba(F32(p + 0x40), F32(p + 0x44), F32(p + 0x48), 0);
+        v[i].uv[0][0] = F32(p + 0x50) * us, v[i].uv[0][1] = F32(p + 0x54) * vs;
+    }
+    if (idx)
+        for (int i = 0; i + 2 < count; i += 3) batch.insert(batch.end(), {v[M16(idx + 2 * i)], v[M16(idx + 2 * i + 2)], v[M16(idx + 2 * i + 4)]});
+    else if (count != n)
+        for (int i = 0; i + 2 < n; i += 3) batch.insert(batch.end(), {v[i], v[i + 1], v[i + 2]});
+    else
+        for (int i = 2; i < n; i++) batch.insert(batch.end(), {v[0], v[i - 1], v[i]});
+})
+static void quad(u32 frame, float x, float y, float w, float h, float z, u32 c, float u = 0, float v = 0, float ul = 0, float vl = 0) {
+    Vertex q[4];
+    for (int i = 0; i < 4; i++) {
+        int r = i == 1 || i == 2, b = i > 1;
+        q[i] = point(frame, x + r * w, y + b * h, 1 / z);
+        q[i].color = c, q[i].uv[0][0] = u + r * ul, q[i].uv[0][1] = v + b * vl;
+    }
+    batch.insert(batch.end(), {q[0], q[1], q[2], q[0], q[2], q[3]});
+}
+REPLACE(ren_DrawTile, (u32 o, u32 frame, u32 info, float x, float y, float xl, float yl, float u, float v, float ul, float vl, u32 span,
+                       float z, Plane color, Plane fog, u32 flags) {
+    u32 pal = M32(info + T_Palette);
+    if (pal && M8(pal + 0x203) != 0xff && !(flags & PF_Translucent)) flags |= PF_Highlighted;
+    State s;
+    s.flags = flags;
+    s.tex[0] = texture(info, flags);
+    use(s);
+    float us = over(info, T_USize, T_UScale), vs = over(info, T_VSize, T_VScale);
+    quad(frame, x, y, xl, yl, z, flags & PF_Modulated ? ~0u : rgba(color.x, color.y, color.z, 1), u * us, v * vs, ul * us, vl * vs);
+})
+REPLACE(ren_Draw2DLine, (u32 o, u32 frame, Plane color, u32 flags, Vector a, Vector b) {
+    State s;
+    use(s);
+    float dx = b.x - a.x, dy = b.y - a.y, l = sqrtf(dx * dx + dy * dy);
+    if (l < .001f) return;
+    dx *= .5f / l, dy *= .5f / l;
+    Vertex q[] = {point(frame, a.x - dy, a.y + dx, 1), point(frame, a.x + dy, a.y - dx, 1), point(frame, b.x + dy, b.y - dx, 1), point(frame, b.x - dy, b.y + dx, 1)};
+    for (Vertex &v : q) v.color = rgba(color.x, color.y, color.z, 1);
+    batch.insert(batch.end(), {q[0], q[1], q[2], q[0], q[2], q[3]});
+})
+REPLACE(ren_Draw2DPoint, (u32 o, u32 frame, Plane color, u32 flags, float x1, float y1, float x2, float y2, float z) {
+    State s;
+    use(s);
+    quad(frame, x1, y1, x2 - x1, y2 - y1, z < 1 ? 1 : z, rgba(color.x, color.y, color.z, 1));
+})
+REPLACE(ren_EndFlash, (u32) { // the whole picture darker or in a color, for fades and hits
+    float k = SDL_min(1.f, flash_scale.x * 2);
+    if (k >= 1 && !flash_fog.x && !flash_fog.y && !flash_fog.z) return;
+    flush();
+    glDisable(GL_DEPTH_TEST), glDepthMask(GL_FALSE);
+    glEnable(GL_BLEND), glBlendFunc(GL_ONE, GL_SRC_ALPHA);
+    glUniform4i(u_use, 0, 0, 0, 0);
+    glActiveTexture(GL_TEXTURE0), glBindTexture(GL_TEXTURE_2D, white);
+    Vertex q[6] = {};
+    const float xy[6][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, -1}, {1, 1}, {-1, 1}};
+    for (int i = 0; i < 6; i++) q[i].x = xy[i][0], q[i].y = xy[i][1], q[i].w = 1, q[i].color = rgba(flash_fog.x, flash_fog.y, flash_fog.z, k);
+    glBufferData(GL_ARRAY_BUFFER, sizeof q, q, GL_STREAM_DRAW);
+    glDrawArrays(GL_TRIANGLES, 0, 6);
+    glEnable(GL_DEPTH_TEST);
+    now = {};
+})
+REPLACE(ren_PushHit, (u32, u32, u32) {})
+REPLACE(ren_PopHit, (u32, u32, u32) {})
+REPLACE(ren_GetStats, (u32, u32 to) { M16(to) = 0; })
+REPLACE(ren_ReadPixels, (u32, u32 to) {
+    flush();
+    std::vector<u32> p(canvas_w * canvas_h);
+    glReadPixels(0, 0, canvas_w, canvas_h, GL_BGRA, GL_UNSIGNED_BYTE, p.data());
+    for (int y = 0; y < height; y++)
+        for (int x = 0; x < width; x++) M32(to + 4 * (y * width + x)) = p[(canvas_h - 1 - y * scale) * canvas_w + x * scale];
+})
+REPLACE(ren_GetOsSurface, (u32, u32, u32) -> u32 { return 0; })
+REPLACE(ren_PrecacheTexture, (u32, u32 info, u32 flags) { texture(info, flags); })
+void screenshot(const char *path) { shot = path; }
