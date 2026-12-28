@@ -1,11 +1,15 @@
 """Translate the engine's libraries (x86) into C++ that clang compiles to native code.
-Usage: recomp.py SYSTEM_FOLDER OUTDIR. The generated code derives from your own copy of the game."""
+Usage: recomp.py SYSTEM_FOLDER OUTDIR. The generated code derives from your own copy of the game.
+Every core takes its share: the code is dealt out in blocks, each worker follows the paths that begin in its own, hands on those
+that lead elsewhere, and at the end writes the functions it already knows."""
 
-import sys, struct, collections, pathlib, pefile
+import sys, struct, collections, gc, os, pathlib, pefile
+from multiprocessing import get_context
 from capstone import *
 from capstone.x86 import *
 
 folder, out = sys.argv[1:3]
+gc.disable()  # nothing here is thrown away before the end
 CHECK = '--check' in sys.argv  # debug build: report calls that do not preserve ebx/esi/edi/ebp
 NFILES = 64
 # Where each library goes. Those with a free address of their own keep it.
@@ -37,14 +41,22 @@ def code(a):
 
 
 for lib, base in MODULES.items():
-    pe = pefile.PE(f'{folder}/{lib}.dll')
+    pe = pefile.PE(f'{folder}/{lib}.dll', fast_load=True)
+    pe.parse_data_directories([0, 1])  # what it offers and what it wants
     image = bytearray(pe.get_memory_mapped_image())
     delta = base - pe.OPTIONAL_HEADER.ImageBase
-    for b in pe.DIRECTORY_ENTRY_BASERELOC:
-        for r in b.entries:
-            if r.type == 3:
-                relocs.add(base + r.rva)
-                struct.pack_into('<I', image, r.rva, struct.unpack_from('<I', image, r.rva)[0] + delta & 0xFFFFFFFF)
+    d = pe.OPTIONAL_HEADER.DATA_DIRECTORY[5]
+    at, end = d.VirtualAddress, d.VirtualAddress + d.Size
+    while at < end:
+        page, size = struct.unpack_from('<II', image, at)
+        if not size:
+            break
+        for x in struct.unpack_from(f'<{(size - 8) // 2}H', image, at + 8):
+            if x >> 12 == 3:
+                a = page + (x & 0xFFF)
+                relocs.add(base + a)
+                struct.pack_into('<I', image, a, struct.unpack_from('<I', image, a)[0] + delta & 0xFFFFFFFF)
+        at += size
     im[base - B : base - B + len(image)] = image
     t = pe.sections[0]
     is_code[base - B + t.VirtualAddress : base - B + t.VirtualAddress + t.Misc_VirtualSize] = b'\1' * t.Misc_VirtualSize
@@ -86,7 +98,12 @@ cache = {}
 
 def dis(a):
     if a not in cache:
-        cache[a] = next(md.disasm(bytes(im[a - B : a - B + 16]), a), None) if code(a) else None
+        cache[a] = None
+        if code(a):  # and those after it, which are nearly always wanted next
+            for i in md.disasm(bytes(im[a - B : a - B + 48]), a):
+                if i.address != a and (i.address in cache or not code(i.address)):
+                    break
+                cache[i.address] = i
     return cache[a]
 
 
@@ -151,37 +168,52 @@ def real(a):
 
 
 seen = set()
-work = list(entries)
-while work:
-    a = work.pop()
-    while a not in seen:
-        i = dis(a)
-        if i is None:
-            break
-        seen.add(a)
-        t = table_base(i) if isjmp(i) else None
-        if t:
-            tables.add(t)
-            work += table(t)
-        else:
-            for off, sz in ((i.imm_offset, i.imm_size), (i.disp_offset, i.disp_size)):
-                if off and sz == 4 and a + off in relocs and code(u32(a + off)):
-                    v = u32(a + off)
-                    o0 = i.operands[0] if i.operands else None
-                    if off == i.disp_offset:
-                        if any(o.type == X86_OP_MEM and o.access & CS_AC_WRITE for o in i.operands):
-                            patched.add(v)
-                    elif v not in relocs:
-                        entries.add(v)
-                        work.append(v)
-        if (i.group(CS_GRP_JUMP) or i.group(CS_GRP_CALL)) and i.operands and i.operands[0].type == X86_OP_IMM:
-            t = i.operands[0].imm & 0xFFFFFFFF
-            work.append(t)
-            if i.mnemonic == 'call' and code(t):
-                entries.add(t)
-        if isend(i):
-            break
-        a += i.size
+WORKERS = os.cpu_count()
+
+
+def owner(a):
+    return (a >> 14) % WORKERS
+
+
+def follow(work):
+    """All paths from there; returns where they lead that others look after."""
+    elsewhere = set()
+
+    def later(a):
+        (work.append if owner(a) == me else elsewhere.add)(a)
+
+    while work:
+        a = work.pop()
+        while a not in seen:
+            i = dis(a)
+            if i is None:
+                break
+            seen.add(a)
+            t = table_base(i) if isjmp(i) else None
+            if t:
+                tables.add(t)
+                for x in table(t):
+                    later(x)
+            else:
+                for off, sz in ((i.imm_offset, i.imm_size), (i.disp_offset, i.disp_size)):
+                    if off and sz == 4 and a + off in relocs and code(u32(a + off)):
+                        v = u32(a + off)
+                        if off == i.disp_offset:
+                            if any(o.type == X86_OP_MEM and o.access & CS_AC_WRITE for o in i.operands):
+                                patched.add(v)
+                        elif v not in relocs:
+                            entries.add(v)
+                            later(v)
+            if (i.group(CS_GRP_JUMP) or i.group(CS_GRP_CALL)) and i.operands and i.operands[0].type == X86_OP_IMM:
+                t = i.operands[0].imm & 0xFFFFFFFF
+                later(t)
+                if i.mnemonic == 'call' and code(t):
+                    entries.add(t)
+            if isend(i):
+                break
+            a += i.size
+    return elsewhere
+
 
 # --- flags ---
 ALL = frozenset('czsop')
@@ -809,14 +841,6 @@ def func(e):
 
 warn = []
 bad = []
-entries = {e for e in entries if code(e) and dis(e) is not None}
-entries |= {real(e) for e in entries}
-es = sorted(entries)
-native = {}  # address -> name of our own function, from src/replaced.txt: "mangled name  our name"
-for line in open(__file__.rsplit('/', 2)[0] + '/src/replaced.txt'):
-    if line.strip() and line[0] != '#':
-        lib, n, mine = line.split()
-        native[real(exports[lib.upper() + '.DLL', n])] = mine
 
 
 def guarded(e, body):
@@ -826,23 +850,64 @@ def guarded(e, body):
     return body.replace(f'void f_{e:x}(', f'static void f_{e:x}_b(', 1) + f'void f_{e:x}(Ctx*c){{guard(c,f_{e:x}_b);}}\n'
 
 
-bodies = []
-for e in es:
-    if e in native:
-        mine = native[e]
-        theirs = guarded(e, func(e)).replace(f'void f_{e:x}(', f'void f_{e:x}_game(', 1)
-        bodies.append(theirs + f'void {mine}(Ctx*);void f_{e:x}(Ctx*c){{{mine}(c);}}\n')
-    else:
-        bodies.append(guarded(e, func(e)))
-missing = entries_called - entries
-if missing:
-    print('called but not found:', *map(hex, sorted(missing)[:20]))
-protos = ''.join(f'void f_{e:x}(Ctx*);' + ('\n' if n % 8 == 7 else '') for n, e in enumerate(es))
-protos += ''.join(f'void f_{e:x}_game(Ctx*);' for e in native)
-total = sum(map(len, bodies))
-k = 0
-cur = []
-size = 0
+def body(e):
+    if e not in native:
+        return guarded(e, func(e))
+    mine = native[e]
+    theirs = guarded(e, func(e)).replace(f'void f_{e:x}(', f'void f_{e:x}_game(', 1)
+    return theirs + f'void {mine}(Ctx*);void f_{e:x}(Ctx*c){{{mine}(c);}}\n'
+
+
+def worker(pipe):
+    global tables, patched, entries, native
+    told = set()
+    while (work := pipe.recv()) is not None:  # until nobody finds anything new
+        new = follow(work) - told
+        told.update(new)
+        pipe.send(new)
+    pipe.send((entries, tables, patched))
+    mine = [e for e in pipe.recv() if owner(e) == me and code(e) and dis(e) is not None]
+    pipe.send({e: real(e) for e in mine})
+    entries, tables, patched, native = pipe.recv()
+    pipe.send(({e: body(e) for e in entries if owner(e) == me}, entries_called, unknown, bad, warn))
+    pipe.recv()
+
+
+pipes = []
+fork = get_context('fork')
+for me in range(WORKERS):
+    ours, theirs = fork.Pipe()
+    fork.Process(target=worker, args=(theirs,), daemon=True).start()
+    pipes.append(ours)
+
+
+def ask(messages):
+    for p, m in zip(pipes, messages):
+        p.send(m)
+    return [p.recv() for p in pipes]
+
+
+news, known = set(entries), set(entries)
+while news:
+    todo = [[] for _ in pipes]
+    for a in news:
+        todo[owner(a)].append(a)
+    news = set().union(*ask(todo)) - known
+    known |= news
+for p in pipes:
+    p.send(None)
+for found in [p.recv() for p in pipes]:
+    entries |= found[0]
+    tables |= found[1]
+    patched |= found[2]
+ends = {k: v for d in ask([entries] * WORKERS) for k, v in d.items()}
+entries = ends.keys() | ends.values()
+es = sorted(entries)
+native = {}  # address -> name of our own function, from src/replaced.txt: "mangled name  our name"
+for line in (pathlib.Path(__file__).resolve().parents[1] / 'src/replaced.txt').read_text().splitlines():
+    if line.strip() and line[0] != '#':
+        lib, n, mine = line.split()
+        native[real(exports[lib.upper() + '.DLL', n])] = mine
 
 
 def save(name, text):  # only what changed, so that only that is compiled again
@@ -851,23 +916,39 @@ def save(name, text):  # only what changed, so that only that is compiled again
         path.write_text(text)
 
 
-def flush():
-    global cur, size, k
-    save(f'code{k:02}.cpp', '#include "protos.h"\n' + ''.join(cur))
-    k += 1
-    cur = []
-    size = 0
-
-
+protos = ''.join(f'void f_{e:x}(Ctx*);' + ('\n' if n % 8 == 7 else '') for n, e in enumerate(es))
+protos += ''.join(f'void f_{e:x}_game(Ctx*);' for e in native)
 save('protos.h', '#include "cpu.h"\n' + protos)
 save('native.h', '#include "protos.h"\n' + ''.join(f'#define {n}_game f_{e:x}_game\n' for e, n in native.items()))
-
-for b in bodies:
-    cur.append(b)
-    size += len(b)
-    if size > total / NFILES and k < NFILES - 1:
-        flush()
-flush()
+written = {}
+for texts, called, strange, b, w in ask([(entries, tables, patched, native)] * WORKERS):
+    written |= texts
+    entries_called |= called
+    unknown += strange
+    bad += b
+    warn += w
+bodies = [written[e] for e in es]
+missing = entries_called - entries
+if missing:
+    print('called but not found:', *map(hex, sorted(missing)[:20]))
+total = sum(map(len, bodies))
+COLD = range(
+    MODULES['Editor'], MODULES['WinDrv']
+)  # Unreal's level editor and the windows of its tools: maps name them, so they are here, but they hardly ever run
+texts = {'code': [[]], 'cold': [[]]}
+for e, b in zip(es, bodies):
+    files = texts['cold' if e in COLD else 'code']
+    files[-1].append(b)
+    if sum(map(len, files[-1])) > total / NFILES:
+        files.append([])
+kept = {'native.h', 'protos.h', 'tables.cpp'}
+for kind, files in texts.items():
+    for k, f in enumerate(files):
+        save(f'{kind}{k:02}.cpp', '#include "protos.h"\n' + ''.join(f))
+        kept.add(f'{kind}{k:02}.cpp')
+for old in pathlib.Path(out).iterdir():
+    if old.name not in kept:
+        old.unlink()
 with open(f'{out}/tables.cpp', 'w') as f:
     f.write('#include "protos.h"\nextern const CodeEntry code_table[]={\n' + ''.join(f'{{{e:#x},f_{e:x}}},\n' for e in es) + '{0,0}};\n')
     f.write(f'const int import_count={len(imports)};\nFn import_fn[{len(imports)}];\nextern const ImportEntry import_table[]={{\n')
@@ -878,10 +959,7 @@ with open(f'{out}/tables.cpp', 'w') as f:
         o = libs[lib].OPTIONAL_HEADER
         f.write(f'{{"{lib}",{base:#x},{base + o.AddressOfEntryPoint:#x},{o.SizeOfImage:#x}}},\n')
     f.write('{0,0,0,0}};\n')
-for old in pathlib.Path(out).glob('code*.cpp'):
-    if int(old.stem[4:]) >= k:
-        old.unlink()
-print(f'{len(es)} functions, {len(seen)} instructions, {len(tables)} jump tables, {len(patched)} patched spots, {total >> 20} MB of C++')
+print(f'{len(es)} functions, {len(tables)} jump tables, {len(patched)} patched spots, {total >> 20} MB of C++')
 print('untranslated:', sum(unknown.values()), dict(unknown))
 print('\n'.join(bad[:40]))
 print('warnings', len(warn), *warn[:20], sep='\n')

@@ -4,9 +4,12 @@ The original is a painting of an owl, 64 points wide. Blown up it is a blur, so 
 time it is enlarged, the paint is drawn out along the direction of its strokes and the edges between them are made sharp
 again; fine strokes follow the same directions; and what a restorer does by hand is done by hand: eyes, beak and claws.
 Needs numpy and pillow."""
+
+import os
 import pathlib
 import struct
 import sys
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
@@ -15,7 +18,9 @@ from PIL import Image, ImageDraw, ImageFilter
 def original(path):  # the largest picture in full colour
     b = pathlib.Path(path).read_bytes()
     n = struct.unpack('<H', b[4:6])[0]
-    w, h, _, _, _, bits, size, at = max((struct.unpack('<BBBBHHII', b[6 + 16 * i : 22 + 16 * i]) for i in range(n)), key=lambda e: (e[5] >= 24, e[0]))
+    w, h, _, _, _, bits, size, at = max(
+        (struct.unpack('<BBBBHHII', b[6 + 16 * i : 22 + 16 * i]) for i in range(n)), key=lambda e: (e[5] >= 24, e[0])
+    )
     i = Image.frombytes('RGB', (w, h), b[at + 40 : at + 40 + w * h * 3], 'raw', 'BGR', 0, -1)
     return np.asarray(i, float) / 255
 
@@ -38,14 +43,26 @@ def larger(v, k=2):
     return np.dstack([one(v[..., c]) for c in range(3)]) if v.ndim == 3 else one(v)
 
 
-def at(v, x, y):  # between the points
-    h, w = v.shape[:2]
+def between(shape, x, y):  # reads pictures of that shape between their points, all at the same places
+    h, w = shape[:2]
     x, y = np.clip(x, 0, w - 1.001), np.clip(y, 0, h - 1.001)
-    i, j = x.astype(int), y.astype(int)
-    a, b = x - i, y - j
-    if v.ndim == 3:
-        a, b = a[..., None], b[..., None]
-    return (v[j, i] * (1 - a) + v[j, i + 1] * a) * (1 - b) + (v[j + 1, i] * (1 - a) + v[j + 1, i + 1] * a) * b
+    i, j = x.astype(np.intp), y.astype(np.intp)
+    a, b, n = x - i, y - j, j * w + i
+
+    def read(v):
+        f, p, q = (v.reshape(h * w, -1), a[..., None], b[..., None]) if v.ndim == 3 else (v.ravel(), a, b)
+        return (f.take(n, 0) * (1 - p) + f.take(n + 1, 0) * p) * (1 - q) + (f.take(n + w, 0) * (1 - p) + f.take(n + w + 1, 0) * p) * q
+
+    return read
+
+
+POOL = ThreadPoolExecutor(os.cpu_count())
+
+
+def banded(work, h):  # every core paints some rows
+    n = max(1, h // 128)  # not fewer: they would only wait for each other
+    rows = [slice(h * k // n, h * (k + 1) // n) for k in range(n)]
+    return np.concatenate(list(POOL.map(work, rows)))
 
 
 def grey(v):
@@ -63,42 +80,55 @@ def strokes(v, by):  # which way the paint runs at each point
 
 def along(v, tx, ty, steps, by):  # draw it out along the strokes
     h, w = tx.shape
-    y0, x0 = np.mgrid[0:h, 0:w].astype(float)
-    total, much = v.copy(), 1.0
-    for way in (1, -1):
-        x, y, dx, dy = x0, y0, tx * way, ty * way
-        for i in range(1, steps + 1):
-            x, y = x + dx, y + dy
-            k = np.exp(-0.5 * (i / by) ** 2)
-            total, much = total + at(v, x, y) * k, much + k
-            nx, ny = at(tx, x, y), at(ty, x, y)
-            same = np.sign(nx * dx + ny * dy)
-            dx, dy = nx * same, ny * same
-    return total / much
+
+    def some(rows):
+        y0, x0 = np.mgrid[rows, 0:w].astype(float)
+        total, much = v[rows].copy(), 1.0
+        for way in (1, -1):
+            x, y, dx, dy = x0, y0, tx[rows] * way, ty[rows] * way
+            for i in range(1, steps + 1):
+                x, y = x + dx, y + dy
+                k = np.exp(-0.5 * (i / by) ** 2)
+                read = between(tx.shape, x, y)
+                total, much = total + read(v) * k, much + k
+                nx, ny = read(tx), read(ty)
+                same = np.sign(nx * dx + ny * dy)
+                dx, dy = nx * same, ny * same
+        return total / much
+
+    return banded(some, h)
 
 
 def sharp(v, tx, ty, by, reach=1.0):  # where paint meets paint each side keeps its own colour
     h, w = tx.shape
-    y, x = np.mgrid[0:h, 0:w].astype(float)
     g = soft(grey(v), by)
-    bend = at(g, x - ty * by, y + tx * by) + at(g, x + ty * by, y - tx * by) - 2 * g
-    a, b = at(v, x - ty * reach, y + tx * reach), at(v, x + ty * reach, y - tx * reach)
-    ga, gb, gv = grey(a), grey(b), grey(v)
-    bright = np.where((np.maximum(ga, gb) > gv)[..., None], np.where((ga > gb)[..., None], a, b), v)
-    dark = np.where((np.minimum(ga, gb) < gv)[..., None], np.where((ga < gb)[..., None], a, b), v)
-    k = np.clip(np.abs(bend) * 60, 0, 1)[..., None]
-    return v * (1 - k) + np.where((bend < 0)[..., None], bright, dark) * k
+
+    def some(rows):
+        y, x = np.mgrid[rows, 0:w].astype(float)
+        cx, cy, here = tx[rows], ty[rows], v[rows]
+        bend = between(g.shape, x - cy * by, y + cx * by)(g) + between(g.shape, x + cy * by, y - cx * by)(g) - 2 * g[rows]
+        a, b = between(v.shape, x - cy * reach, y + cx * reach)(v), between(v.shape, x + cy * reach, y - cx * reach)(v)
+        ga, gb, gv = grey(a), grey(b), grey(here)
+        bright = np.where((np.maximum(ga, gb) > gv)[..., None], np.where((ga > gb)[..., None], a, b), here)
+        dark = np.where((np.minimum(ga, gb) < gv)[..., None], np.where((ga < gb)[..., None], a, b), here)
+        k = np.clip(np.abs(bend) * 60, 0, 1)[..., None]
+        return here * (1 - k) + np.where((bend < 0)[..., None], bright, dark) * k
+
+    return banded(some, h)
 
 
 def bird(first):  # where she is: pale, against dark paint
     m = np.clip((grey(first) - 0.44) / 0.16, 0, 1) * (np.mgrid[0:64, 0:64][0] < 54)
-    m[52:, :] *= (first[52:, :, 2] > first[52:, :, 0] - 0.02)  # the golden globe is pale as well
+    m[52:, :] *= first[52:, :, 2] > first[52:, :, 0] - 0.02  # the golden globe is pale as well
     return m
 
 
 def lift_spots(first):  # the grey marks in her feathers: where they were and how dark, and the paint without them
     g, tint = grey(first), np.ptp(first, 2)
-    wide = np.asarray(Image.fromarray((g * 255).astype('u1')).filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.GaussianBlur(1)), float) / 255
+    wide = (
+        np.asarray(Image.fromarray((g * 255).astype('u1')).filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.GaussianBlur(1)), float)
+        / 255
+    )
     y, x = np.mgrid[0:64, 0:64]
     much = np.clip((wide - g - 0.07) * 2.3, 0, 1) * (tint < 0.13) * (y > 12) * (y < 47) * (bird(soft(first, 1)) > 0.4)
     wing = (x < 40 - np.clip(y - 26, 0, 40) * 0.72) & (y > 13)
@@ -169,22 +199,29 @@ def feathers(i, first, v):  # fine strokes, each in the colour it lies on, a lit
     wx, wy = -0.75, 0.66  # the wing's own feathers all lie one way
     sign = np.sign(tx * wx + ty * wy + 1e-9)
     tx, ty = tx * sign * (1 - wing) + wx * wing, ty * sign * (1 - wing) + wy * wing
+    tx, ty, edge = tx.tolist(), ty.tolist(), lambda z: min(max(int(z), 0), 1023)
     for much, long, wide, strong in ((2600, 46, 5, 34), (7000, 30, 2.4, 60), (9000, 20, 1.5, 74)):
         o, d = layer()
-        for px, py in rng.random((much, 2)) * 1024:
+        for px, py in (rng.random((much, 2)) * 1024).tolist():
             a, b = int(px), int(py)
             on = owl[b, a]
             c = v[b, a]
             line = [(px, py)]
             for _ in range(int(long * (0.5 + rng.random())) // 3):
-                q = (int(np.clip(line[-1][0], 0, 1023)), int(np.clip(line[-1][1], 0, 1023)))
-                line.append((line[-1][0] + 3 * tx[q[1], q[0]], line[-1][1] + 3 * ty[q[1], q[0]]))
-            f = (int(np.clip(line[-1][0], 0, 1023)), int(np.clip(line[-1][1], 0, 1023)))
+                px, py = line[-1]
+                m, n = edge(px), edge(py)
+                line.append((px + 3 * tx[n][m], py + 3 * ty[n][m]))
+            f = edge(line[-1][0]), edge(line[-1][1])
             if np.abs(grey(v[f[1], f[0]]) - grey(c)) > 0.16 or abs(owl[f[1], f[0]] - on) > 0.4:
                 continue  # it would run into something else
             c = np.clip(c + (rng.random() - 0.5) * (0.17 if on > 0.5 else 0.11), 0, 1)
             w = wide * (1 if on > 0.5 else 2.2)
-            d.line([(2 * m, 2 * n) for m, n in line], fill=tuple(int(255 * z) for z in c) + (int(strong * (1 if on > 0.5 else 0.7)),), width=max(1, round(w)), joint='curve')
+            d.line(
+                [(2 * m, 2 * n) for m, n in line],
+                fill=tuple(int(255 * z) for z in c) + (int(strong * (1 if on > 0.5 else 0.7)),),
+                width=max(1, round(w)),
+                joint='curve',
+            )
         i = put(i, o, 0.8)
     return i
 
@@ -237,7 +274,15 @@ def eye(i, c, left, right, lid, low, iris, warm):
 
 def beak(i):
     o, d = layer()
-    out = np.vstack([curve([(49.55, 10.1), (48.35, 11.5), (48.25, 13.1), (49.55, 15.6)]), curve([(49.55, 15.6), (50.95, 13.3), (50.8, 11.5), (49.55, 10.1)])]) * S
+    out = (
+        np.vstack(
+            [
+                curve([(49.55, 10.1), (48.35, 11.5), (48.25, 13.1), (49.55, 15.6)]),
+                curve([(49.55, 15.6), (50.95, 13.3), (50.8, 11.5), (49.55, 10.1)]),
+            ]
+        )
+        * S
+    )
     d.polygon([tuple(p) for p in out], fill=(44, 34, 56, 255))
     i = put(i, o, 2)
     o, d = layer()
@@ -250,8 +295,14 @@ def beak(i):
 
 
 def claws(i):
-    toes = [((20.3, 52.6), (21.9, 53.2), (21.6, 55.6), (21.2, 59.0)), ((24.6, 52.4), (25.7, 53.3), (25.6, 55.8), (25.2, 59.2)), ((28.9, 52.0), (29.9, 52.9), (29.7, 55.0), (29.0, 57.9)),
-            ((40.0, 50.9), (41.2, 52.0), (41.3, 54.4), (41.0, 57.5)), ((45.2, 50.8), (47.1, 51.8), (47.6, 54.3), (47.3, 57.6)), ((49.3, 50.0), (51.0, 51.2), (51.8, 53.6), (51.6, 56.6))]
+    toes = [
+        ((20.3, 52.6), (21.9, 53.2), (21.6, 55.6), (21.2, 59.0)),
+        ((24.6, 52.4), (25.7, 53.3), (25.6, 55.8), (25.2, 59.2)),
+        ((28.9, 52.0), (29.9, 52.9), (29.7, 55.0), (29.0, 57.9)),
+        ((40.0, 50.9), (41.2, 52.0), (41.3, 54.4), (41.0, 57.5)),
+        ((45.2, 50.8), (47.1, 51.8), (47.6, 54.3), (47.3, 57.6)),
+        ((49.3, 50.0), (51.0, 51.2), (51.8, 53.6), (51.6, 56.6)),
+    ]
     o, d = layer()
     for t in toes:  # what they throw on the gold
         taper(d, [(x + 0.55, y + 0.5) for x, y in t], 1.7, (40, 14, 10, 120), 0.1)
@@ -259,13 +310,30 @@ def claws(i):
     o, d = layer()
     for t in toes:
         taper(d, t, 1.75, (20, 17, 26, 255), 0.06)
-        taper(d, [(t[0][0] - 0.9, t[0][1] + 0.15), (t[0][0] + 0.3, t[0][1] - 0.35), (t[0][0] + 1.5, t[0][1] + 0.5), (t[1][0] + 0.25, t[1][1] + 0.9)], 1.35, (24, 20, 30, 255), 0.7)
+        taper(
+            d,
+            [
+                (t[0][0] - 0.9, t[0][1] + 0.15),
+                (t[0][0] + 0.3, t[0][1] - 0.35),
+                (t[0][0] + 1.5, t[0][1] + 0.5),
+                (t[1][0] + 0.25, t[1][1] + 0.9),
+            ],
+            1.35,
+            (24, 20, 30, 255),
+            0.7,
+        )
     i = put(i, o, 2)
     o, d = layer()
     for t in toes:
         a = [(x - 0.28, y + 0.15) for x, y in t[1:]]
         taper(d, a, 0.42, (158, 152, 178, 225), 0.05)
-        taper(d, [(t[0][0] - 0.5, t[0][1] - 0.05), (t[0][0] + 0.3, t[0][1] - 0.45), (t[0][0] + 1.1, t[0][1] - 0.05)], 0.26, (126, 118, 146, 190), 0.3)
+        taper(
+            d,
+            [(t[0][0] - 0.5, t[0][1] - 0.05), (t[0][0] + 0.3, t[0][1] - 0.45), (t[0][0] + 1.1, t[0][1] - 0.05)],
+            0.26,
+            (126, 118, 146, 190),
+            0.3,
+        )
     return put(i, o, 3.5)
 
 
@@ -280,7 +348,9 @@ def main(game, to):
     i = eye(i, (44.95, 8.7), (41.0, 7.9), (48.3, 9.7), (44.9, 7.45), (44.3, 10.75), 2.45, (1, 0.98, 0.85))
     i = eye(i, (54.85, 8.8), (58.4, 8.0), (51.6, 9.7), (55.0, 7.55), (55.3, 10.75), 2.35, (1, 0.84, 0.85))
     i = claws(beak(i))
-    i.convert('RGB').resize((1024, 1024), Image.LANCZOS).save(to)
+    i = i.convert('RGB').resize((1024, 1024), Image.LANCZOS)
+    i.save(to)
+    i.save(pathlib.Path(to).with_suffix('.icns'))
 
 
 if __name__ == '__main__':

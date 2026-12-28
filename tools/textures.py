@@ -1,10 +1,13 @@
 """Contact sheet of the pictures in a texture package. Usage: textures.py FILE.utx OUT.png [name part]"""
+
 import pathlib, sys
-sys.argv, args = [sys.argv[0], '.', '.'], sys.argv[1:]
-src = pathlib.Path(__file__).with_name('uc.py').read_text().replace('\nmain()\n', '\n')
-exec(src)
-from PIL import Image, ImageDraw
+
 import numpy as np
+from PIL import Image, ImageDraw
+
+from uc import Package, Reader, properties
+
+args = sys.argv[1:]
 
 p = Package(pathlib.Path(args[0]))
 pals = {}

@@ -342,11 +342,13 @@ def main():
                     elif kind == 'Function':
                         r, _, _, friendly, size = struct_head(p, k)
                         lines = body(p, r, size)
-                        n = r.raw('H')
+                        r.raw('H')
                         r.raw('B')
                         flags = r.raw('I')
                         args = [x[3] for _, x in kids[j] if p.kind(x).endswith('Property')]
-                        t.append(f'\n{indent}{"native " if flags & 0x400 else ""}{"event" if flags & 0x800 else "function"} {k[3]}({", ".join(args)})\n{indent}{{\n{show(lines, indent + "    ")}{indent}}}\n')
+                        t.append(
+                            f'\n{indent}{"native " if flags & 0x400 else ""}{"event" if flags & 0x800 else "function"} {k[3]}({", ".join(args)})\n{indent}{{\n{show(lines, indent + "    ")}{indent}}}\n'
+                        )
                     elif kind == 'State':
                         r, sup, _, _, size = struct_head(p, k)
                         t.append(f'\nstate {k[3]}\n{{\n')
@@ -372,4 +374,5 @@ def main():
         print(p.name, 'version', p.version, sum(p.kind(e) == 'Class' for e in p.exports), 'classes')
 
 
-main()
+if __name__ == '__main__':
+    main()

@@ -41,17 +41,16 @@ def run(*a, **k):
 
 
 class step:
-    """One line on the screen for each step, with the time it took."""
+    """One line on the screen for each step, with the time it took. Some run side by side, so it appears when the step is done."""
 
     def __init__(self, what):
-        print(f'  {what} …', end='', flush=True)
-        self.t = time.time()
+        self.what, self.t = what, time.time()
 
     def __enter__(self):
         return self
 
     def __exit__(self, kind, *_):
-        print(f' {"failed" if kind else "done"} ({time.time() - self.t:.0f} s)', flush=True)
+        print(f'  {self.what} … {"failed" if kind else "done"} ({time.time() - self.t:.1f} s)', flush=True)
 
 
 # --- tools ---
@@ -76,16 +75,19 @@ def need(*tools):
     stop('Some free tools are missing. Install them like this, then start again:', *lines)
 
 
-def python(*extra):
+def python():
     """A Python of our own with what the scripts need, so that nothing on the computer changes."""
-    exe = BUILD / 'venv/bin/python'
+    exe, want = BUILD / 'venv/bin/python', ['capstone', 'pefile', 'pillow', 'numpy']
     if not exe.exists():
-        run(sys.executable, '-m', 'venv', BUILD / 'venv')
-    want = ['capstone', 'pefile', 'pillow', 'numpy', *extra]
-    have = {x.split('==')[0].lower() for x in run(exe, '-m', 'pip', 'list', '--format=freeze', '--disable-pip-version-check').split()}
-    if missing := [p for p in want if p not in have]:
-        with step(f'Getting {", ".join(missing)}'):
-            run(exe, '-m', 'pip', 'install', '-q', '--disable-pip-version-check', *missing)
+        run(sys.executable, '-m', 'venv', '--without-pip', BUILD / 'venv')
+    if subprocess.run([exe, '-c', 'import capstone, pefile, PIL, numpy'], capture_output=True).returncode:
+        with step(f'Getting {", ".join(want)}'):
+            get = ['install', '-q', '--disable-pip-version-check', *want]
+            if subprocess.run(
+                [sys.executable, '-m', 'pip', '--python', exe, *get], capture_output=True
+            ).returncode:  # an old pip cannot do that: then one inside
+                run(exe, '-m', 'ensurepip')
+                run(exe, '-m', 'pip', *get)
     return exe
 
 
@@ -96,11 +98,25 @@ def find_copy():
     places = [ROOT, ROOT.parent, Path.home() / 'Downloads', Path.home() / 'Desktop']
     found = [f for p in places if p.is_dir() for f in sorted(p.glob('*.iso')) if 'chamber' in f.name.lower()]
     if not found:
-        stop('Where is your copy of the game?', '  ./remaster "/path/to/your disc.iso"', '  A drive with the disc in it, or a folder with the installed game, will do as well.')
+        stop(
+            'Where is your copy of the game?',
+            '  ./remaster "/path/to/your disc.iso"',
+            '  A drive with the disc in it, or a folder with the installed game, will do as well.',
+        )
     return found[-1]
 
 
-DROP = ('secdrv.sys', 'drvmgt.dll', 'game.exe', 'sx.exe', '*.tmp', '*.016', '*.256', '*.scc', '*.dsp')  # the copy protection and what it guards are never read
+DROP = (
+    'secdrv.sys',
+    'drvmgt.dll',
+    'game.exe',
+    'sx.exe',
+    '*.tmp',
+    '*.016',
+    '*.256',
+    '*.scc',
+    '*.dsp',
+)  # the copy protection and what it guards are never read
 
 
 def known(system):
@@ -119,12 +135,28 @@ def from_disc(disc, tmp, to):
     """InstallShield keeps the files in cabinets, in groups without names: each is known by what lies in it."""
     need('unshield')
     cabinets = [f for f in disc.rglob('*') if f.name.lower() == 'data1.cab'] or stop(f'There is no game in {disc}.')
-    cabinet = max(cabinets, key=lambda c: sum(f.stat().st_size for f in c.parent.iterdir() if f.suffix.lower() == '.cab'))  # others hold small extras
-    run('unshield', '-d', tmp / 'groups', 'x', cabinet)
+    cabinet = max(
+        cabinets, key=lambda c: sum(f.stat().st_size for f in c.parent.iterdir() if f.suffix.lower() == '.cab')
+    )  # others hold small extras
+    groups = {g for g in run('unshield', 'g', cabinet).splitlines() if g and not g.startswith('Cabinet:')}
+    with ThreadPoolExecutor() as pool:
+        list(pool.map(lambda g: run('unshield', '-d', tmp / 'groups', '-g', g, 'x', cabinet), groups))
     for d in sorted((tmp / 'groups').iterdir()):
         kinds = {f.suffix.lower() for f in d.iterdir()} if d.is_dir() else set()
         names = {f.name.lower() for f in d.iterdir()} if d.is_dir() else set()
-        where = 'System' if 'core.dll' in names else 'Maps' if '.unr' in kinds else 'Music' if '.ogg' in kinds else 'Textures' if '.utx' in kinds else 'Sounds' if 'alldialog.uax' in names else None
+        where = (
+            'System'
+            if 'core.dll' in names
+            else 'Maps'
+            if '.unr' in kinds
+            else 'Music'
+            if '.ogg' in kinds
+            else 'Textures'
+            if '.utx' in kinds
+            else 'Sounds'
+            if 'alldialog.uax' in names
+            else None
+        )
         if where:
             run('cp', '-cR', f'{d}/', to / where)
     for f in disc.rglob('*'):  # one package lies beside the cabinets
@@ -180,77 +212,85 @@ SAME = ['-std=gnu++20', '-O2', '-fno-strict-aliasing', '-fwrapv', '-ffp-contract
 MACOS, IOS = '11.0', '16.0'
 
 
-def compile_all(to, flags):
-    """Every source to an object file; only what changed since the last time."""
+def compile_all(to, flags, first=False):
+    """Every source to an object file; only what changed since the last time. first: only those that need nothing of the game."""
     to.mkdir(parents=True, exist_ok=True)
-    headers = [*ROOT.glob('src/*.h'), GEN / 'native.h', ROOT / 'remaster.py']
+    headers = [*ROOT.glob('src/*.h'), ROOT / 'remaster.py']
     jobs, objects = [], []
-    sources = [*ROOT.glob('src/*.cpp'), *ROOT.glob('src/*.mm'), *ROOT.glob('lib/vorbis/*.c'), *GEN.glob('*.cpp')]
+    sources = [*ROOT.glob('src/*.cpp'), *ROOT.glob('src/*.mm'), *ROOT.glob('lib/vorbis/*.c'), *([] if first else GEN.glob('*.cpp'))]
     for f in sorted(sources, key=lambda f: -f.stat().st_size):
         o = to / (f.name + '.o')
         objects.append(o)
-        depends = [f, GEN / 'protos.h', ROOT / 'src/cpu.h'] if f.parent == GEN else [f] if f.suffix == '.c' else [f, *headers]
+        theirs = f.parent == GEN or f.suffix != '.c' and '"native.h"' in f.read_text()
+        if theirs and first:
+            continue
+        depends = (
+            [f, GEN / 'protos.h', ROOT / 'src/cpu.h', ROOT / 'remaster.py']
+            if f.parent == GEN
+            else [f]
+            if f.suffix == '.c'
+            else [f, *headers, *([GEN / 'native.h'] if theirs else [])]
+        )
         if not newer(o, *depends):
             same = [x for x in SAME if f.suffix != '.c' or '++' not in x]
-            jobs.append(['clang' if f.suffix == '.c' else 'clang++', *same, *flags, *(['-fobjc-arc'] if f.suffix == '.mm' else []), '-c', f, '-o', o])
+            if (
+                f.parent == GEN
+            ):  # what hardly ever runs need not be fast; and the rest gains nothing from more than this, measured in the game
+                same += ['-O0'] if f.name.startswith('cold') else ['-O1', '-fno-vectorize', '-fno-slp-vectorize']
+            jobs.append(
+                [
+                    'clang' if f.suffix == '.c' else 'clang++',
+                    *same,
+                    *flags,
+                    *(['-fobjc-arc'] if f.suffix == '.mm' else []),
+                    '-c',
+                    f,
+                    '-o',
+                    o,
+                ]
+            )
     if jobs:
-        with step(f'Compiling {len(jobs)} files'), ThreadPoolExecutor(os.cpu_count()) as pool:
+        with step(f'Compiling the {"remaster" if first else "game"}, {len(jobs)} files'), ThreadPoolExecutor(os.cpu_count()) as pool:
             list(pool.map(lambda j: run(*j), jobs))
     return objects
 
 
-def build_mac(archs):
-    need('clang++')
+def flags_for(target, universal):
+    """Where the object files go and how they are made, for each processor."""
+    if target == 'mac':
+        for a in ('arm64', 'x86_64') if universal else (platform.machine(),):
+            yield (
+                BUILD / 'mac' / a,
+                [
+                    '-arch',
+                    a,
+                    f'-mmacosx-version-min={MACOS}',
+                    '-DGL_SILENCE_DEPRECATION',
+                    '-mcpu=apple-m1' if a == 'arm64' else '-march=x86-64-v2',
+                ],
+            )
+    else:
+        need('xcrun')
+        sim = target == 'simulator'
+        sdk = run('xcrun', '--sdk', 'iphonesimulator' if sim else 'iphoneos', '--show-sdk-path').strip()
+        yield BUILD / 'ipad' / ('simulator' if sim else 'objects'), ['-target', f'arm64-apple-ios{IOS}' + ('-simulator' if sim else ''), '-isysroot', sdk, '-mcpu=apple-a12', '-DGLES_SILENCE_DEPRECATION']  # fmt: skip
+
+
+def link_mac(built):
     sdl = BUILD / 'mac/SDL3.framework'  # a copy, because macOS does not let a program load what came with a downloaded ZIP
     if not sdl.exists():
         shutil.copytree(ROOT / 'lib/mac/SDL3.framework', sdl, symlinks=True)
     thin = []
-    for a in archs:
-        flags = [
-            '-arch',
-            a,
-            f'-mmacosx-version-min={MACOS}',
-            '-DGL_SILENCE_DEPRECATION',
-            '-mcpu=apple-m1' if a == 'arm64' else '-march=x86-64-v2',
-        ]
-        objects = compile_all(BUILD / 'mac' / a, flags)
-        exe = BUILD / 'mac' / a / 'chamber'
+    for to, flags, objects in built:
+        exe = to / 'chamber'
         if not newer(exe, *objects):
             system = [x for f in ('OpenGL', 'AppKit', 'CoreText', 'CoreGraphics') for x in ('-framework', f)]
-            run(
-                'clang++',
-                *flags[:3],
-                '-o',
-                exe,
-                *objects,
-                f'-F{BUILD}/mac',
-                '-framework',
-                'SDL3',
-                *system,
-                '-Wl,-rpath,@executable_path/../Frameworks',
-                f'-Wl,-rpath,{BUILD}/mac',
-            )
+            paths = ['-Wl,-rpath,@executable_path/../Frameworks', f'-Wl,-rpath,{BUILD}/mac']
+            run('clang++', *flags[:3], '-o', exe, *objects, f'-F{BUILD}/mac', '-framework', 'SDL3', *system, *paths)
         thin.append(exe)
     exe = BUILD / 'mac' / 'chamber'
     run('lipo', '-create', *thin, '-output', exe)
     return exe
-
-
-def build_ipad(sim):
-    need('xcrun')
-    sdk = run('xcrun', '--sdk', 'iphonesimulator' if sim else 'iphoneos', '--show-sdk-path').strip()
-    flags = [
-        '-target',
-        f'arm64-apple-ios{IOS}' + ('-simulator' if sim else ''),
-        '-isysroot',
-        sdk,
-        '-mcpu=apple-a12',
-        '-DGLES_SILENCE_DEPRECATION',
-    ]
-    objects = compile_all(BUILD / 'ipad' / ('simulator' if sim else 'objects'), flags)
-    lib = BUILD / 'ipad' / 'libchamber.a'
-    lib.unlink(missing_ok=True)
-    run('ar', 'rcs', lib, *objects)
 
 
 # --- pictures ---
@@ -261,9 +301,10 @@ def draw(py):
     with step('Drawing the new pictures'):
         shutil.rmtree(ART, ignore_errors=True)
         shutil.copytree(ROOT / 'art', ART, ignore=shutil.ignore_patterns('malfoid*'))
-        run(py, ROOT / 'tools/doll.py', ROOT / 'art/malfoid', GAME, malfoid)
-        run(py, ROOT / 'tools/icon.py', GAME, ART / 'icon.png')
-        run(py, '-c', "import sys; from PIL import Image; Image.open(sys.argv[1]).save(sys.argv[2])", ART / 'icon.png', ART / 'icon.icns')
+        with ThreadPoolExecutor() as side:
+            doll = side.submit(run, py, ROOT / 'tools/doll.py', ROOT / 'art/malfoid', GAME, malfoid)
+            run(py, ROOT / 'tools/icon.py', GAME, ART / 'icon.png')
+            doll.result()
         (ART / 'done').touch()
 
 
@@ -275,21 +316,34 @@ def fill(to):
     (to / 'art/done').unlink(missing_ok=True)
 
 
-def pack_mac(exe):
-    app, new = ROOT / f'{NAME}.app', BUILD / 'mac' / 'new.app'
+def frame_mac(pictures):
+    """The app without its program, put together while that is still being made."""
+    new = BUILD / 'mac' / 'new.app'
+    shutil.rmtree(new, ignore_errors=True)
+    for d in ('MacOS', 'Frameworks', 'Resources'):
+        (new / 'Contents' / d).mkdir(parents=True)
+    info = plistlib.loads((ROOT / 'platform/mac/Info.plist').read_bytes()) | {'LSMinimumSystemVersion': MACOS}
+    (new / 'Contents/Info.plist').write_bytes(plistlib.dumps(info))
+    shutil.copytree(ROOT / 'lib/mac/SDL3.framework', new / 'Contents/Frameworks/SDL3.framework', symlinks=True)
+    run('codesign', '-s', '-', '-f', new / 'Contents/Frameworks/SDL3.framework')
+    clone(GAME, new / 'Contents/Resources/game')
+    with ThreadPoolExecutor() as pool:  # signing reads all of it: now it comes from memory
+        list(pool.map(lambda f: f.is_file() and len(f.read_bytes()), (new / 'Contents/Resources/game').rglob('*')))
+    pictures.result()
+    for f in (GAME / 'System').glob('Malfoid.*'):  # she was made in the meantime
+        shutil.copy(f, new / 'Contents/Resources/game/System')
+    clone(ART, new / 'Contents/Resources/art')
+    (new / 'Contents/Resources/art/done').unlink()
+    shutil.copy(ART / 'icon.icns', new / 'Contents/Resources')
+    return new
+
+
+def pack_mac(new, exe):
+    app = ROOT / f'{NAME}.app'
     with step(f'Putting together {app.name}'):
-        shutil.rmtree(new, ignore_errors=True)
-        for d in ('MacOS', 'Frameworks', 'Resources'):
-            (new / 'Contents' / d).mkdir(parents=True)
-        info = plistlib.loads((ROOT / 'platform/mac/Info.plist').read_bytes()) | {'LSMinimumSystemVersion': MACOS}
-        (new / 'Contents/Info.plist').write_bytes(plistlib.dumps(info))
         shutil.copy(exe, new / 'Contents/MacOS/chamber')
         run('install_name_tool', '-delete_rpath', f'{BUILD}/mac', new / 'Contents/MacOS/chamber')
-        shutil.copytree(BUILD / 'mac/SDL3.framework', new / 'Contents/Frameworks/SDL3.framework', symlinks=True)
-        shutil.copy(ART / 'icon.icns', new / 'Contents/Resources')
-        fill(new / 'Contents/Resources')
-        for part in ('Contents/Frameworks/SDL3.framework', ''):
-            run('codesign', '-s', '-', '-f', new / part)
+        run('codesign', '-s', '-', '-f', new)
         run('codesign', '--verify', '--deep', '--strict', new)
         shutil.rmtree(app, ignore_errors=True)
         new.rename(app)
@@ -361,24 +415,36 @@ def main():
     copy = (o.copy or find_copy()).expanduser().resolve()
     if not copy.exists():
         stop(f'{copy} does not exist.')
-    print(f"\nChamber of Secrets, for {dict(mac='Mac', ipad='iPad', simulator='the iPad simulator')[o.target]}, from {copy.name}\n")
-    py = python()
-    unpack(copy)
-    translate(py)
-    draw(py)
+    print(f'\nChamber of Secrets, for {dict(mac="Mac", ipad="iPad", simulator="the iPad simulator")[o.target]}, from {copy.name}\n')
+    need('clang++')
+    builds = [*flags_for(o.target, o.universal)]
+    with ThreadPoolExecutor() as side:  # what does not wait for something else runs beside it
+        tools = side.submit(python)
+        ours = [side.submit(compile_all, *b, True) for b in builds]
+        unpack(copy)
+        py = tools.result()
+        pictures = side.submit(draw, py)
+        frame = o.target == 'mac' and not o.program and side.submit(frame_mac, pictures)
+        translate(py)
+        [f.result() for f in ours]
+        built = [(*b, compile_all(*b)) for b in builds]
+        if o.target == 'mac':
+            exe = link_mac(built)
+        else:
+            lib = BUILD / 'ipad' / 'libchamber.a'
+            lib.unlink(missing_ok=True)
+            run('ar', 'rcs', lib, *built[0][2])
+        pictures.result()
     if o.target == 'mac':
-        exe = build_mac(['arm64', 'x86_64'] if o.universal else [platform.machine()])
         if o.program:
             return
-        made = pack_mac(exe)
+        made = pack_mac(frame.result(), exe)
         if o.check:
             with step('Opening every level'):
                 run(py, ROOT / 'tests/levels.py', made / 'Contents/MacOS/chamber', made / 'Contents/Resources/game', BUILD / 'check')
     else:
-        sim = o.target == 'simulator'
-        build_ipad(sim)
-        made = pack_ipad(o.id, sim)
-    print(f'\nDone in {(time.time() - start) / 60:.1f} minutes:\n  {made}')
+        made = pack_ipad(o.id, o.target == 'simulator')
+    print(f'\nDone in {time.time() - start:.0f} seconds:\n  {made}')
     if o.target == 'ipad':
         print(f'\nConnect your iPad and put it there:\n  xcrun devicectl device install app --device "NAME OF YOUR IPAD" "{made}"')
     print("\nIt holds the game's own files, so it is for you alone: please do not share it.\n")

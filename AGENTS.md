@@ -5,7 +5,7 @@ This project turns the player's own disc of Harry Potter and the Chamber of Secr
 ## Someone hands you the game
 
 ```bash
-./remaster "/path/to/disc.iso"   # a drive or an installed folder will do as well; about a minute
+./remaster "/path/to/disc.iso"   # a drive or an installed folder will do as well; less than a minute
 ./remaster --for simulator       # or ipad: needs Xcode, and an Apple Account in it
 ./remaster --check               # afterwards the finished game opens every level, unseen
 ```

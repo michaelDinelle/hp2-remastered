@@ -10,8 +10,9 @@ import pathlib, struct, sys
 import numpy as np
 from PIL import Image
 
-sys.argv, args = [sys.argv[0], '.', '.'], sys.argv[1:]
-exec(pathlib.Path(__file__).with_name('uc.py').read_text().replace('\nmain()\n', '\n'))
+from uc import Package, Reader, properties
+
+args = sys.argv[1:]
 if args[0] == '--keep':
     baked, kept = map(pathlib.Path, args[1:])
     kept.mkdir(parents=True, exist_ok=True)
@@ -21,7 +22,9 @@ if args[0] == '--keep':
         Image.fromarray(look(a)).save(kept / f'{b}.png', optimize=True)
     black, white = look('black').astype(float), look('white').astype(float)
     solid = 1 - (white - black).mean(-1, keepdims=True).clip(0, 255) / 255
-    Image.fromarray(np.concatenate([black / np.maximum(solid, 1 / 255), solid * 255], -1).round().clip(0, 255).astype(np.uint8)).save(kept / 'strokes.png', optimize=True)
+    Image.fromarray(np.concatenate([black / np.maximum(solid, 1 / 255), solid * 255], -1).round().clip(0, 255).astype(np.uint8)).save(
+        kept / 'strokes.png', optimize=True
+    )
     sys.exit()
 P = Package(pathlib.Path(args[1]) / 'System/HPModels.u')
 FROM = {e[3].lower(): e[6] for e in P.exports}
@@ -75,7 +78,17 @@ class Model:
 
 GIRL = Model('skhermioneMesh')  # she was made on the bones all girls have
 FACE = [b[0].lower() for b in GIRL.bones[6:40]]  # from the head to the last brow
-HAIR = {'bone01': 1, 'bone02': 1, 'bone03': 0.5, 'bone04': 0, 'bone05': 0, 'bip01 ponytail1': 1, 'bip01 ponytail2': 1, 'bip01 ponytail11': 0.5, 'bip01 ponytail21': 0.5}  # how much of it hangs on the head; the rest on the back
+HAIR = {
+    'bone01': 1,
+    'bone02': 1,
+    'bone03': 0.5,
+    'bone04': 0,
+    'bone05': 0,
+    'bip01 ponytail1': 1,
+    'bip01 ponytail2': 1,
+    'bip01 ponytail11': 0.5,
+    'bip01 ponytail21': 0.5,
+}  # how much of it hangs on the head; the rest on the back
 
 points, ties, faces = [], [], []
 for line in (folder / 'malfoid.txt').read_text().splitlines():
@@ -83,7 +96,10 @@ for line in (folder / 'malfoid.txt').read_text().splitlines():
     if kind == 'p':
         x, y, z, tie = rest.split(' ', 3)
         points.append((float(x), float(y), float(z)))
-        t = [(n.lower() if n.lower() in GIRL.pose else 'bip01 ' + n.lower(), float(w or 1)) for n, _, w in (t.partition(':') for t in tie.split('|'))]
+        t = [
+            (n.lower() if n.lower() in GIRL.pose else 'bip01 ' + n.lower(), float(w or 1))
+            for n, _, w in (t.partition(':') for t in tie.split('|'))
+        ]
         ties.append([(n, w / sum(x for _, x in t)) for n, w in t])
     else:
         a = rest.split()
@@ -187,7 +203,13 @@ skins = bring('Core', 'Package', theirs, 'Skins')
 
 def prop(what, kind, data, struct_name=None):
     size = {1: 0, 2: 1, 4: 2, 12: 3, 16: 4}.get(len(data), 5)
-    return idx(name(what)) + bytes([kind | size << 4]) + (idx(name(struct_name)) if struct_name else b'') + (bytes([len(data)]) if size == 5 else b'') + data
+    return (
+        idx(name(what))
+        + bytes([kind | size << 4])
+        + (idx(name(struct_name)) if struct_name else b'')
+        + (bytes([len(data)]) if size == 5 else b'')
+        + data
+    )
 
 
 def export(kind, what, make):
@@ -206,7 +228,7 @@ def his_painting():
     return np.frombuffer(P.d, np.uint8, r.idx() * 4, r.at).reshape(-1, 4)[px].reshape(256, 256, 4)[..., :3].astype(float)
 
 
-def head():
+def her_head():
     """Her face, his hair laid over her brow and hung down her back, and our strokes on top."""
     his, K = np.pad(his_painting(), ((2, 2), (2, 2), (0, 0)), 'edge'), 4
     y, x = (np.mgrid[: 256 * K, : 256 * K] + 0.5) / K
@@ -242,7 +264,7 @@ def head():
 
 
 def painting(i):
-    im = head() if i == 2 else Image.open(folder / ('body.png', 'robe.png')[i]).convert('RGB')
+    im = her_head() if i == 2 else Image.open(folder / ('body.png', 'robe.png')[i]).convert('RGB')
     small = im.quantize(256, method=Image.MEDIANCUT, kmeans=4, dither=Image.NONE)
     colours = np.array(small.getpalette()[:768] + [0] * 768, np.uint8)[:768].reshape(256, 3)
     p = export('Palette', f'MalfoidColours{i}', lambda at: idx(0) + array(np.concatenate([colours, np.zeros((256, 1), np.uint8)], 1), 4))
@@ -254,12 +276,16 @@ def painting(i):
         for what in ('USize', 'VSize', 'UClamp', 'VClamp'):
             o += prop(what, 2, struct.pack('<i', 256))
         full = np.array(im).reshape(-1, 3)
-        o += prop('MipZero', 10, bytes(full.mean(0).astype(np.uint8)) + b'\0', 'Color') + prop('MaxColor', 10, bytes(full.max(0)) + b'\xff', 'Color')
+        o += prop('MipZero', 10, bytes(full.mean(0).astype(np.uint8)) + b'\0', 'Color') + prop(
+            'MaxColor', 10, bytes(full.max(0)) + b'\xff', 'Color'
+        )
         o += idx(0) + idx(9)
         for k in range(9):
             n = 256 >> k
             a = np.array(im.resize((n, n), Image.BOX)).astype(int).reshape(-1, 1, 3)
-            px = np.concatenate([((b - colours.astype(int)[None]) ** 2).sum(-1).argmin(1) for b in np.array_split(a, max(1, len(a) // 8192))]).astype(np.uint8)
+            px = np.concatenate(
+                [((b - colours.astype(int)[None]) ** 2).sum(-1).argmin(1) for b in np.array_split(a, max(1, len(a) // 8192))]
+            ).astype(np.uint8)
             head = idx(len(px))
             o += struct.pack('<I', at + len(o) + 4 + len(head) + len(px)) + head + px.tobytes() + struct.pack('<IIBB', n, n, 8 - k, 8 - k)
         return o
@@ -299,8 +325,20 @@ def pack(title, on, where, held, sides, mats, whose):
         o = lazy(lazy(o)) + idx(0)
         o = lazy(o) + box + ball
         o = lazy(o) + idx(len(mats) + 1) + b''.join(idx(s) for _, s in mats) + idx(0)
-        o += idx(on.boxes) + box * on.boxes + idx(0) + struct.pack('<iiIi', len(pts), 0, 0xFFFFFFFF, 0) + struct.pack('<9f', 1, 1, 1, 0, 0, 0, 0, 0, 0) + struct.pack('<ii', 0, 0) + idx(0)
-        o += array(np.maximum(np.arange(len(pts)) - 1, 0).astype('<u2'), 2) + array(np.zeros(len(shown), '<u2'), 2) + array(np.array(shown, '<u2'), 8)
+        o += (
+            idx(on.boxes)
+            + box * on.boxes
+            + idx(0)
+            + struct.pack('<iiIi', len(pts), 0, 0xFFFFFFFF, 0)
+            + struct.pack('<9f', 1, 1, 1, 0, 0, 0, 0, 0, 0)
+            + struct.pack('<ii', 0, 0)
+            + idx(0)
+        )
+        o += (
+            array(np.maximum(np.arange(len(pts)) - 1, 0).astype('<u2'), 2)
+            + array(np.zeros(len(shown), '<u2'), 2)
+            + array(np.array(shown, '<u2'), 8)
+        )
         o += array(np.arange(len(wedges), dtype='<u2'), 2) + array(wedges, 4)
         o += idx(len(mats)) + b''.join(struct.pack('<Ii', f, i) for i, (f, _) in enumerate(mats)) + idx(0)
         o += struct.pack('<iifffiff', len(pts), 0, on.scale, 0, 0, len(pts), 0, 0) + idx(0) + struct.pack('<i', 0)  # never simplified
@@ -327,7 +365,9 @@ for title, original in (('MalfoidMesh', 'skDracoMesh'), ('MalfoidSnakeMesh', 'sk
 on = Model('skDracoQuidMesh')
 where, held = stand(on)
 own = {k for k, t in enumerate(on.ties) if all(n in FACE for n, _ in t)}
-sides = [(int(m), *((int(on.wedges[c]['v']), int(on.wedges[c]['u']), int(on.wedges[c]['w'])) for c in (a, b, c))) for a, b, c, m in on.faces]
+sides = [
+    (int(m), *((int(on.wedges[c]['v']), int(on.wedges[c]['u']), int(on.wedges[c]['w'])) for c in (a, b, c))) for a, b, c, m in on.faces
+]
 sides = [s for s in sides if not all(c[0] in own for c in s[1:])]
 kit = [(int(f), bring('Engine', 'Texture', skins, on.skins[int(i)].split('.')[-1])) for f, i in on.flags]
 neck = {k for k, t in enumerate(ties) if any(n == 'bip01 neck' for n, _ in t)}
@@ -343,7 +383,15 @@ again = {k: i for i, k in enumerate(used)}
 where, held = list(on.points) + where, on.ties + held
 sides = [(m, *((again[c[0]], c[1], c[2]) for c in cs)) for m, *cs in sides]
 total = [sum(w for _, w in held[k]) for k in used]
-pack('MalfoidQuidMesh', on, [where[k] for k in used], [[(b, w / t) for b, w in held[k]] for k, t in zip(used, total)], sides, [*kit, hers[2], hers[0]], [k - n for k in used])
+pack(
+    'MalfoidQuidMesh',
+    on,
+    [where[k] for k in used],
+    [[(b, w / t) for b, w in held[k]] for k, t in zip(used, total)],
+    sides,
+    [*kit, hers[2], hers[0]],
+    [k - n for k in used],
+)
 
 for s in ('Palette', 'UBits', 'VBits', 'USize', 'VSize', 'UClamp', 'VClamp', 'MipZero', 'MaxColor', 'Color'):
     name(s)
@@ -355,9 +403,14 @@ for _, _, make in exports:
     body += (b := make(at))
     places.append((len(b), at))
 came = b''.join(idx(a) + idx(b) + struct.pack('<i', c) + idx(d) for a, b, c, d in imports)
-gone = b''.join(idx(c) + idx(0) + struct.pack('<i', 0) + idx(n) + struct.pack('<I', 0xF0004) + idx(size) + idx(at) for (c, n, _), (size, at) in zip(exports, places))
+gone = b''.join(
+    idx(c) + idx(0) + struct.pack('<i', 0) + idx(n) + struct.pack('<I', 0xF0004) + idx(size) + idx(at)
+    for (c, n, _), (size, at) in zip(exports, places)
+)
 at = HEAD + len(table) + len(body)
 head = struct.pack('<IHHIIIIIII', 0x9E2A83C1, 79, 0, 1, len(names), HEAD, len(exports), at + len(came), len(imports), at)
 out.write_bytes(head + b'MalfoidMalfoid!!' + struct.pack('<III', 1, len(exports), len(names)) + table + body + came + gone)
 print(f'  {out.name}: {out.stat().st_size // 1024} KB')
-out.with_suffix('.faces').write_bytes(b''.join(expressions[t] for t in ('MalfoidMesh', 'MalfoidQuidMesh', 'MalfoidSnakeMesh')))  # src/malfoid.cpp moves her face with them
+out.with_suffix('.faces').write_bytes(
+    b''.join(expressions[t] for t in ('MalfoidMesh', 'MalfoidQuidMesh', 'MalfoidSnakeMesh'))
+)  # src/malfoid.cpp moves her face with them
