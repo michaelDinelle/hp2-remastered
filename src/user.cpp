@@ -253,7 +253,7 @@ static void key(int v, bool on) {
         if (on) first_skip();
         return;
     }
-    if (HP == 1 && v == 27 && player()) { // Esc: our pause, not the game's
+    if (HP == 1 && v == 27 && player() && !flag(book(), "bInEndGame")) { // Esc: our pause, not the game's
         if (on) open_pause();
         return;
     }
@@ -400,6 +400,10 @@ static void script() {
         else if (!strcmp(c, "scene")) each_object([&](u32 o) { // scene 00309QuidditchSlyInter: that one begins
             if (is_a(o, "CutScene") && obj(o, "XLevel") == obj(player(), "XLevel") && !strcasecmp(text(o, "FileName").c_str(), a)) M32(var(o, "nPlayedCount")) = 0, run(o, "Play");
         });
+        else if (!strcmp(c, "menu")) {
+            extern void menu_tell();
+            menu_tell();
+        }
         else if (!strcmp(c, "state")) { // state Director GameCutScene: what every one of that class does now
             char who[64] = {}, what[64] = {};
             sscanf(a, "%63s %63s", who, what);

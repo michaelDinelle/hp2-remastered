@@ -43,6 +43,7 @@ void hook(const char *function, const char *cls, void (*around)(Call &));
 
 // The usual ones, 0 before a level has begun.
 extern u32 viewport;
+extern int levels; // how many were loaded so far. One can lie at the address of the one before: that does not tell them apart
 u32 player();  // harry
 u32 console(); // HPConsole
 u32 book();    // FEBook, the menu book

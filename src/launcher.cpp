@@ -44,8 +44,10 @@ static u32 make_malloc() {
 
 // --- what it reports ---
 extern std::string bound_for; // menu.cpp
+int levels;
 static void report(const std::string &s) {
     if (HP == 1 && s.compare(0, 10, "NextURL = ") == 0) bound_for = s.substr(10); // its loading screen has just been shown
+    levels += s.compare(0, 10, "Load time ") == 0; // it is there. At "LoadMap: " a last picture of the old one is still to come
     static bool show = getenv("COS_LOG");
     if (show) logf_("| %s\n", s.c_str());
 }
@@ -197,6 +199,7 @@ static u32 make_files() {
                 return 0;
             }
             if (memory(a.path)) {
+                if (at_start()) return 0; // what is seen behind the start menu belongs to no game
                 size_t n = a.data.size();
                 if (n < sizeof MARK || memcmp(&a.data[n - sizeof MARK], MARK, sizeof MARK)) return logf_("%s is of an older version: the level begins anew\n", a.path.c_str()), 0;
                 a.data.resize(n - sizeof MARK);

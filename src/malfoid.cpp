@@ -102,10 +102,10 @@ static void make_faces() {
         much = 1;
         static std::vector<u32> actors;
         static double looked;
-        static u32 level;
+        static int level;
         u32 here = obj(player(), "XLevel");
-        if (now - looked > .5 || level != here) {
-            actors.clear(), looked = now, level = here;
+        if (now - looked > .5 || level != levels) {
+            actors.clear(), looked = now, level = levels;
             static std::map<u32, bool> pawns;
             each_object([&](u32 o) {
                 auto [c, fresh] = pawns.try_emplace(class_of(o), false);
@@ -172,10 +172,11 @@ void malfoid_tick() { // before every picture
 
 // Whoever plays him, turning before the camera: for the options.
 void malfoid_stage(bool on, bool titled) {
-    static u32 figure, level;
+    static u32 figure;
+    static int level;
     static bool ours;
     u32 h = player(), here = obj(h, "XLevel");
-    if (figure && here != level) figure = 0; // it went with its level
+    if (figure && levels != level) figure = 0; // it went with its level
     if (!on || !h) {
         static u32 destroy = export_addr("Engine", "?DestroyActor@ULevel@@UAEHPAVAActor@@H@Z");
         if (figure) guest_call(destroy, {figure, 0}, here);
@@ -190,7 +191,7 @@ void malfoid_stage(bool on, bool titled) {
     }
     if (!figure) {
         static u32 spawn = export_addr("Engine", "?SpawnActor@ULevel@@UAEPAVAActor@@PAVUClass@@VFName@@PAV2@PAVAPawn@@VFVector@@VFRotator@@2HH@Z");
-        figure = guest_call(spawn, {load_object("Class", "Engine.Effects"), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}, here), level = here;
+        figure = guest_call(spawn, {load_object("Class", "Engine.Effects"), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}, here), level = levels;
         if (!figure) return;
         M32(var(figure, "Mesh")) = load_object("SkeletalMesh", parts[0][0]);
         M8(var(figure, "DrawType")) = 2, M8(var(figure, "AmbientGlow")) = 110, F32(var(figure, "LifeSpan")) = 0;

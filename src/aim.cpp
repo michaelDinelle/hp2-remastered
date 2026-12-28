@@ -76,12 +76,12 @@ static const Thing *nearest(float cone, float weight) { // to the middle of the 
     return best;
 }
 static void look_around() {
-    static u32 level;
+    static int level;
     static u64 when;
     u64 now = now_ns();
-    if (u32 l = obj(player(), "XLevel"); l != level || now - when > 1500000000) {
-        if (l != level) marked = held = wanted = 0;
-        level = l, when = now, answers.clear();
+    if (levels != level || now - when > 1500000000) {
+        if (levels != level) marked = held = wanted = 0;
+        level = levels, when = now, answers.clear();
         each_actor([](u32 a) { if (var(a, "eVulnerableToSpell") && answers_to_a_spell(a)) answers.push_back(a); });
     }
     things.clear();

@@ -14,6 +14,7 @@ bool menu_slides();                     // the pointer is on a slider
 std::string game_text(const char *file, const std::string &key); // launcher.cpp: from its own texts
 void menu_draw();                       // once per picture, after the game's own drawing
 void open_start();                      // the title
+bool at_start();                        // it is there, or on its way
 void open_options();
 void open_pause();                      // the first game's; the second has a page of its own
 void open_load();

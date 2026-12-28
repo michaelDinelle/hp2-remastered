@@ -17,7 +17,7 @@
 #include <unistd.h>
 
 Settings settings;
-enum Page { NONE, START, LOAD, OPTIONS, LEVEL, ASK, PAUSE };
+enum Page { NONE, START, LOAD, OPTIONS, LEVEL, ASK, PAUSE, BROOM };
 struct Row {
     std::string label, value, help;
     std::function<void()> act;           // Enter or a click
@@ -29,6 +29,7 @@ struct Row {
     std::function<void()> show;          // what it does, in the card's window
     const char *on = nullptr, *off = nullptr; // a choice of two
     bool is = false;
+    bool shut = false;                   // not yet to be had
 };
 static Page page, behind[4];
 static int hot_behind[4], depth, hot, tab, grab = -1;
@@ -38,6 +39,7 @@ static float scroll, wish; // how far the list has moved up, and how far it shou
 static std::vector<Row> rows;
 static float mouse_x = -1, mouse_y = -1, opened, glide;
 static bool dragging, titled; // titled: there is no game behind the menu
+static bool league;           // the first game's own pages for it are open; the start menu waits behind them
 static std::string question;
 static std::function<void()> yes;
 static float seconds() { return now_ns() / 1e9f; }
@@ -290,10 +292,33 @@ static void new_game() {
     }
     travel("PrivetDr.unr");
 }
-static void quidditch() { // the first game's own pages for it
-    save_settings(), close_all();
+static void pitch_pages() { // the first game's own, which begin a match
+    save_settings();
     run(obj(book(), "SlotPage"), "SetSelectedSlot", {{"Slot", (u32)-1}});
     run(book(), "OpenBook", {{"PageName", 0, "QUIDMATCH"}});
+}
+static void to_pitch() { league = false, close_all(), curtain = seconds(); }
+static void play_practice() {
+    pitch_pages(), to_pitch(), set_flag(book(), "bPlayingQuidditch", true);
+    run(book(), "RunURL", {{"bTravelItems", 0}, {"levURL", 0, "Lev_Tut2.unr"}});
+}
+static void play_league() {
+    pitch_pages(), league = true, page = NONE;
+    run(obj(book(), "QuidMatchPage"), "NewMatch"), run(obj(book(), "QuidMatchPage"), "SetCurScreen", {{"screenName", 0, "INSTRUCTIONS"}});
+}
+static void close_book() {
+    set_flag(book(), "bCameFromStoryBook", false); // or it opens the story again
+    if (flag(book(), "bIsOpen")) run(book(), "CloseBook");
+}
+static bool pitch_start() { // that page's first picture: ours instead
+    u32 p = obj(book(), "curPage");
+    return is_a(p, "FEQuidMatchPage") && !strcasecmp(text(p, "curScreen").c_str(), "START");
+}
+static void folio() {
+    close_all();
+    if (u32 p = obj(book(), "curPage")) run(p, "HideWindow");
+    M32(var(book(), "curPage")) = obj(book(), "ReportPage"); // its arrow leads to the page before: our pause
+    run(book(), "OpenBook", {{"PageName", 0, "FOLIO"}});
 }
 static void load(int n) {
     use_slot(current = n), loaded_place = place_of(n);
@@ -306,12 +331,23 @@ static void load(int n) {
 }
 void open_options() { depth = 0, page = NONE, go(OPTIONS); }
 void open_load() { depth = 0, page = NONE, find_slots(), go(LOAD); }
-static void to_title() { travel(START_LEVEL), titled = true, depth = 0, find_slots(), show(START); }
-void open_pause() { // instead of the game's own page for it
-    if (titled || !player() || flag(console(), "bLocked")) return;
-    still(true), depth = 0, find_slots(), show(PAUSE);
+static void to_title() {
+    travel(START_LEVEL), titled = true, depth = 0, find_slots(), show(START);
+    if constexpr (HP == 1) run(book(), "ChangePageNamed", {{"Name", 0, "MAIN"}}); // it forgets the game that was
 }
-void open_start() { titled = true, depth = 0, find_slots(), show(START); }
+void open_pause() { // instead of the game's own page for it
+    if (league) return void(run(obj(book(), "QuidMatchPage"), "handleBackward"));
+    if (titled || !player() || flag(console(), "bLocked")) return;
+    bool reading = HP == 1 && flag(book(), "bIsOpen") && is_a(obj(book(), "curPage"), "FEFolioPage");
+    if (reading) close_book();
+    still(true), depth = 0, find_slots(), show(PAUSE), hot = reading;
+}
+static int in_picture; // the level that is shown
+bool at_start() { return titled; }
+void open_start() {
+    if constexpr (HP == 1) each_actor([](u32 a) { if (is_a(a, "CutScene")) set_flag(a, "bPlaying", false); }); // one began as the level was loaded
+    titled = true, depth = 0, find_slots(), show(START);
+}
 void open_leave() {
     depth = 0, page = NONE;
     ask("Leave this game? What happened since your last save will be lost.", to_title);
@@ -428,12 +464,12 @@ static void build() {
         if constexpr (HP == 1) add("New Game", new_game, "Begin the first year at Hogwarts");
         else add("New Game", [] { go(LEVEL), hot = settings.difficulty; }, "Begin the second year at Hogwarts");
         if (!slots.empty()) add("Load Game", [] { find_slots(), go(LOAD); }, "Go back to one of your saved games");
-        if constexpr (HP == 1) add("Quidditch", quidditch, "Practise on the broom, or play a match for a house");
+        if constexpr (HP == 1) add("Quidditch", [] { go(BROOM); }, "Practise on the broom, or play for the cup");
         add("Options", [] { go(OPTIONS); }, "Picture, sound, controls and more");
-        if (!PAD) add("Quit", [] { extern void leave(); leave(); }, "");
+        if (!PAD && !getenv("COS_SCRIPT")) add("Quit", [] { extern void leave(); leave(); }, "");
     } else if (page == PAUSE) {
         add("Resume", [] { back(); });
-        if (!flag(book(), "bPlayingQuidditch")) add("Folio Magi", [] { close_all(), run(book(), "OpenBook", {{"PageName", 0, "FOLIO"}}); });
+        if (!flag(book(), "bPlayingQuidditch")) add("Folio Magi", folio);
         add("Options", [] { go(OPTIONS); });
         if (!slots.empty()) add("Load Game", [] { find_slots(), go(LOAD); });
         add("Main Menu", [] { ask("Leave this game? What happened since your last save will be lost.", to_title); });
@@ -441,6 +477,12 @@ static void build() {
         static const char *about[] = {"Spells come slowly, and enemies tire soon", "As the game was meant to be", "Spells come three times as fast, and enemies endure"};
         for (int i = 0; i < 3; i++) add(levels[i], [i] { settings.difficulty = i, new_game(); }, about[i]);
         add("Back", [] { back(); }, "");
+    } else if (page == BROOM) {
+        int open = (int)num(obj(book(), "QuidMatchPage"), "unlocked");
+        open > 0 ? add("Broomstick Practice", play_practice, "Fly through the hoops once more") : add("Broomstick Practice", {}, "Harry has to pass his flying lesson first");
+        open > 1 ? add("Quidditch League", play_league, "Play every house twice, and then the Final") : add("Quidditch League", {}, "Harry has to win his first match first");
+        add("Back", [] { back(); });
+        for (int i = 0; i < 2; i++) rows[i].shut = open <= i;
     } else if (page == LOAD) {
         for (Slot &s : slots) {
             char b[64];
@@ -551,7 +593,7 @@ static float row_y(int i) { // in the list, before it is moved
 static float most() { return rows.empty() ? 0 : SDL_max(0.f, row_y((int)rows.size() - 1) + row_h() + 14 - list_box().h); }
 static Box row_box(int i) {
     if (page == PAUSE) return {sides() + 22, 138.f + i * 42, 230, 40};
-    if (page == START || page == LEVEL) return rows.size() > 5 ? Box{inset_left + LEFT_X, 224.f + i * 35, 250, 34} : Box{inset_left + LEFT_X, 236.f + i * 39, 250, 37};
+    if (page == START || page == LEVEL || page == BROOM) return rows.size() > 5 ? Box{inset_left + LEFT_X, 224.f + i * 35, 250, 34} : Box{inset_left + LEFT_X, 236.f + i * 39, 250, 37};
     if (page == LOAD && !slots.empty()) return {sides() + i % across() * (card_w() + 34), list_box().y + row_y(i) - scroll, card_w(), row_h()};
     if (page == ASK) return {width / 2.f - 128 + i * 132, 262, 124, 36};
     Box l = list_box();
@@ -1047,7 +1089,7 @@ static void big_rows() { // the words of a start: one lit, with its butterfly
     for (int i = 0; i < (int)rows.size(); i++) {
         Box b = row_box(i);
         float k = ease(i, i == hot);
-        i == hot ? gilt(rows[i].label, 23 + 2 * k, b.x + 5 * k, b.y + 26) : ui_text(rows[i].label, 23, b.x + 5 * k, b.y + 26, LEFT, 0xf4ead2ff, 0xc2b18cff, TITLE);
+        i == hot ? gilt(rows[i].label, 23 + 2 * k, b.x + 5 * k, b.y + 26) : ui_text(rows[i].label, 23, b.x + 5 * k, b.y + 26, LEFT, rows[i].shut ? 0xa89a7cff : 0xf4ead2ff, rows[i].shut ? 0x857558ff : 0xc2b18cff, TITLE);
     }
     Box b = row_box(hot);
     glide += (b.y + 18 - glide) * (fabsf(glide - b.y) > 200 ? 1 : 1 - expf(-step_seconds * 18));
@@ -1057,6 +1099,10 @@ static void castle_start(float in) {
     shade_left(), draw_logo(inset_left + 18, HP == 1 ? 16 : -4, 360, in);
     if (page == LEVEL) ui_text("How brave are you?", 21, inset_left + LEFT_X, 222, LEFT, 0xe6d3a8ff, 0, ITALIC);
     big_rows();
+    if (page == BROOM && hot < 2) { // the game's own shields, with their padlocks
+        std::string shield = std::string("HPMenu.Icons.") + (hot ? "QuidLeague" : "BroomstickPractice") + (rows[hot].shut ? "LockedTexture" : "Texture");
+        ui_picture(picture(shield.c_str()), inset_left + LEFT_X + 272, 236, 128, 128);
+    }
     if (page == START && !slots.empty() && hot == 0) { // where it goes on
         float w = SDL_min(230.f, width * .28f), h = w * 9 / 16, x = width - inset_right - w - 46, y = 480 - h - 92, z = .03f * (1 + sinf(seconds() * .6f));
         golden(x, y, w, h, 14);
@@ -1186,27 +1232,54 @@ static void title_camera() {
 }
 void menu_tick() { // before every picture
     extern bool hide_flat;
-    static u32 level;
     static bool playing;
-    u32 h = player(), now = obj(h, "Level");
-    if (now && now != level) {
-        level = now, playing = false, curtain = 0, dawn = seconds(), apply();
+    u32 h = player();
+    if (h && levels != in_picture) {
+        in_picture = levels, playing = false, curtain = 0, dawn = seconds(), apply();
     }
     if (titled && h) {
         title_camera();
         set_flag(h, "bHidden", true);
         if constexpr (HP == 1) {
+            static float next, look;
+            static int usual;
+            static std::map<u32, std::pair<float, float>> ran; // who has been seen running, and where
+            if (!playing) next = seconds() + .2f, look = usual = 0, ran.clear(), F32(var(h, "FadeRate")) = 1; // the scene we stop would have let the light in
+            if (seconds() > look) {
+                look = seconds() + 1;
+                int people = 0;
+                each_actor([&](u32 a) {
+                    if (is_a(a, "CutScene")) set_flag(a, "bPlaying", false), set_flag(a, "bCanPlay", false); // nobody makes a speech behind the start menu
+                    if (is_a(a, "Tut1Dumbledore")) set_flag(a, "bHidden", true);                            // who waits there for his
+                    if (!is_a(a, "Pawn")) return;
+                    people++;
+                    if (!flag(a, "bFollowPatrolPoints")) return;
+                    float x = F32(var(a, "Location")), y = F32(var(a, "Location") + 4);
+                    auto [i, fresh] = ran.try_emplace(a, x, y);
+                    if (usual && !fresh && fabsf(x - i->second.first) + fabsf(y - i->second.second) < 8) F32(var(a, "LifeSpan")) = .01f, ran.erase(i); // at the end of the way, against a wall
+                    else i->second = {x, y};
+                });
+                if (!usual) usual = people;
+                if (seconds() > next && people < usual + 6) {
+                    static const char *events[] = {"KidPath2", "MOMDis1", "MOMDis2", "KidPath2", "MOMDis3", "MOMDis4"}; // with these the scene sends students through the hall
+                    static int i;
+                    const char *e = events[i++ % 6];
+                    next = seconds() + 5;
+                    each_actor([&](u32 a) { if (!strcasecmp(name_at(var(a, "Tag")).c_str(), e)) run(a, "Trigger", {{"Other", h}, {"EventInstigator", h}}); });
+                }
+            }
             if (!playing) playing = true, run(h, "ClientSetMusic", {{"NewSong", load_object("Music", "Engine.JS_HP_Title_Screen_v2")}, {"NewCdTrack", 255}, {"NewTransition", 1}});
         } else if (!playing) playing = true, run(h, "StopAllMusic", {}), run(h, "PlayMusic", {{"Song", 0, "sm_dia_Ambient02_01"}, {"FadeInTime", 0x3f000000}});
     }
     if constexpr (HP == 1) lesson_tick();
     if constexpr (HP == 1) { // its own start menu: ours instead. It is also passed on the way from a story to a level
         static int still;
-        still = !titled && page == NONE && flag(book(), "bIsOpen") && is_a(obj(book(), "curPage"), "FEMainPage") && text(book(), "_URLToLoad").empty() ? still + 1 : 0;
-        if (still > 2) still = 0, set_flag(book(), "bCameFromStoryBook", false), to_title();
+        if (league && (!flag(book(), "bIsOpen") || !is_a(obj(book(), "curPage"), "FEQuidMatchPage") || pitch_start())) league = false, close_book(), show(BROOM), hot = 1;
+        still = !titled && page == NONE && flag(book(), "bIsOpen") && (is_a(obj(book(), "curPage"), "FEMainPage") || pitch_start()) && text(book(), "_URLToLoad").empty() ? still + 1 : 0;
+        if (still > 2) still = 0, close_book(), to_title();
     }
     malfoid_stage(staged(), titled);
-    hide_flat = titled || page == OPTIONS || (HP == 1 && page != NONE); // in the options you see the world change behind them
+    hide_flat = (titled && !league) || page == OPTIONS || (HP == 1 && page != NONE); // in the options you see the world change behind them
     if (u32 p = obj(book(), "curPage"); p && page == NONE && is_a(p, "FEInGamePage"))
         if (u32 w = obj(p, "ConfirmQuit")) M32(var(p, "ConfirmQuit")) = 0, run(w, "Close", {{"bByParent", 0}}), open_leave();
     if (u32 cam = obj(h, "Cam"); HP == 2 && cam && !old_look) // the eye turns with the hand, not an eighth of a second later
@@ -1222,20 +1295,28 @@ void menu_tick() { // before every picture
         if (u32 a = var(h, "shaketimer")) F32(a) = 0;
     remember_picture();
 }
+void menu_tell() { // for tests
+    static const char *names[] = {"none", "start", "load", "options", "level", "ask", "pause", "broom"};
+    std::string scenes;
+    int people = 0;
+    each_actor([&](u32 a) { people += is_a(a, "Pawn"); if (is_a(a, "CutScene") && flag(a, "bPlaying")) scenes += " " + name_of(a); });
+    logf_("menu %s: titled %d league %d book %d %s, paused %d, in %s with %d people, scenes%s\n", levels == in_picture ? names[page] : "loading", titled, league, flag(book(), "bIsOpen"), name_of(obj(book(), "curPage")).c_str(), text(obj(player(), "Level"), "Pauser") != "", level_here().c_str(), people, scenes.c_str());
+}
 void init_menu() {
     load_settings();
     if constexpr (HP == 1) {
         hook("ChangePage", "FEBook", [](Call &k) { // its own pages for a pause and for options: ours instead
             static bool inside;
+            bool reading = is_a(obj(k.self, "curPage"), "FEFolioPage");
             k.go();
             u32 p = obj(k.self, "curPage");
             if (inside || titled || !(is_a(p, "FEOptionsPage") || is_a(p, "FEReportPage"))) return;
             inside = true;
-            run(k.self, "CloseBook"), open_pause();
+            run(k.self, "CloseBook"), open_pause(), hot = reading;
             inside = false;
         });
-        hook("StartPlaying", "CutScene", [](Call &k) { // nobody makes a speech behind the start menu
-            if (titled) set_flag(k.self, "bCanPlay", false);
+        hook("RunURL", "FEBook", [](Call &k) { // the league's next match
+            if (league) to_pitch();
             k.go();
         });
         return;
