@@ -23,6 +23,7 @@ struct Face {
     std::vector<Spot> spots;
 } faces[3];
 static double spoke, until; // her line
+static Mood feels = CALM;   // what is in it
 static Mood asked = MOODS;  // by a test
 static u32 loaded[3][2];
 static bool plays;
@@ -84,7 +85,10 @@ static void make_faces() {
     float dt = SDL_clamp(now - then, 0, .1);
     then = now;
     Mood mood = CALM;
-    if (now >= spoke && now < until) mood = asked < MOODS ? asked : mood_of_line();
+    if (now >= spoke && now < until) {
+        if (now > spoke + .05 && feels == CALM) feels = mood_of_line(); // by now the line is on the screen; it will be gone before the feeling is
+        mood = asked < MOODS ? asked : feels;
+    }
     else { // in some scenes the body says it
         static std::vector<u32> actors;
         static double looked;
@@ -195,6 +199,6 @@ void init_malfoid() {
     hook("PlayFacialAnim", "Pawn", [](Call &k) { // The game wants an expression: at the beginning of every line. Most of its people have none.
         k.go();
         u32 channel = obj(k.self, "FacialAnimChannel");
-        if (plays && channel && plays_malfoy(k.self)) spoke = now_ns() / 1e9, until = spoke + real(channel, "TimerRate") + 1; // and it lingers a little
+        if (plays && channel && plays_malfoy(k.self)) feels = CALM, spoke = now_ns() / 1e9, until = spoke + real(channel, "TimerRate") + 1; // and it lingers a little
     });
 }
