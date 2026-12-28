@@ -11,7 +11,7 @@
 
 <p align="center"><img src="media/then-and-now.webp" width="860" alt="The portraits of the grand staircase: 2002 on the left, today on the right"></p>
 
-<!-- trailer -->
+https://github.com/user-attachments/assets/aade559b-0efb-4e2e-b29a-be1a882f7bde
 
 **This project contains no part of the game.** You bring your own disc, and everything is made on your computer from it.
 
