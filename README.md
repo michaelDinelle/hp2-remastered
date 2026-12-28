@@ -41,6 +41,7 @@ Or open the folder in a coding agent, tell it where your disc is and say *"make 
 | **Camera** | Followed the mouse an eighth of a second later, and looked into walls | Turns with your hand, keeps off the walls. What comes too close fades |
 | **Menus** | A separate little program | A start menu over the living castle, options that show what they change, saved games with a picture and a place |
 | **Controls** | Arrow keys and a pointer | Also WASD, controllers and fingers. Every menu works with arrows and Enter |
+| **Malfoy** | Draco | Draco or, if you like, Malfoid: *Options, Game, The cast*. The same lines, moves and scenes |
 | **Loading** | Long enough to read the tip | Under a second |
 | **Icon** | Hedwig in 64 x 64 points | The same Hedwig, restored from your disc to 1024 x 1024 |
 

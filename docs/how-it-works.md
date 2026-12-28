@@ -26,4 +26,6 @@ The game's rules are written in UnrealScript, and those scripts still run as the
 | `src/letters.mm` | The game's fonts, drawn again |
 | `src/menu.cpp`, `ui.cpp` | Start menu, options, saved games, subtitles, the pointer; the butterfly beside the start menu is ours, all other art is the game's |
 | `src/touch.cpp` | Fingers |
+| `src/malfoid.cpp` | Someone else plays Malfoy. The insides of two models change places in memory, so that scripts and saved games notice nothing |
+| `art/malfoid.blood`, `tools/doll.py` | Her model, made with Bloodshot; and the packer that puts her on Draco's bones and paints her hair with strands of his, from your copy |
 | `src/film.cpp` | Films for the page: every picture lasts exactly a sixtieth of a second, however long it takes |
