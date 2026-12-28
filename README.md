@@ -26,7 +26,7 @@ You need a Mac and your own disc of the PC game: the edition of the United Kingd
 ./remaster "/path/to/your disc"
 ```
 
-An image you made of your disc (`.iso`) or a folder with the installed game will do as well. A moment later *Chamber of Secrets.app* lies in this folder: 13 seconds on an M4 Max, longer on an older Mac. If a free tool is missing, it says which one and how to get it.
+An image you made of your disc (`.iso`) or a folder with the installed game will do as well. A moment later *Chamber of Secrets.app* lies in this folder: about 15 seconds on an M4 Max, longer on an older Mac. If a free tool is missing, it says which one and how to get it.
 
 ### Or let an agent do it
 
