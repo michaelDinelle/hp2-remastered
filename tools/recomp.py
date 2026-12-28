@@ -8,22 +8,14 @@ from multiprocessing import get_context
 from capstone import *
 from capstone.x86 import *
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+import game  # what is particular to this one
+
 folder, out = sys.argv[1:3]
 gc.disable()  # nothing here is thrown away before the end
 CHECK = '--check' in sys.argv  # debug build: report calls that do not preserve ebx/esi/edi/ebp
 NFILES = 64
-# Where each library goes. Those with a free address of their own keep it.
-MODULES = {
-    'Core': 0x10100000,
-    'Engine': 0x10300000,
-    'Fire': 0x10A00000,
-    'Render': 0x10B00000,
-    'D3DDrv': 0x10C00000,
-    'ALAudio': 0x10C80000,
-    'Editor': 0x10E00000,
-    'Window': 0x11000000,
-    'WinDrv': 0x11100000,
-}
+MODULES = game.LIBRARIES
 B, END = 0x10100000, 0x11200000
 im = bytearray(END - B)
 is_code = bytearray(END - B)
@@ -62,7 +54,7 @@ for lib, base in MODULES.items():
     is_code[base - B + t.VirtualAddress : base - B + t.VirtualAddress + t.Misc_VirtualSize] = b'\1' * t.Misc_VirtualSize
     if lib == 'Fire':  # its inner loops lie among the data, because they rewrite themselves while they run
         d = pe.sections[2]
-        is_code[base - B + 0x15790 : base - B + d.VirtualAddress + d.SizeOfRawData] = b'\1' * (d.VirtualAddress + d.SizeOfRawData - 0x15790)
+        is_code[base - B + game.FIRE_LOOPS : base - B + d.VirtualAddress + d.SizeOfRawData] = b'\1' * (d.VirtualAddress + d.SizeOfRawData - game.FIRE_LOOPS)
     for e in pe.DIRECTORY_ENTRY_EXPORT.symbols:
         exports[lib.upper() + '.DLL', e.ordinal] = base + e.address
         if e.name:
@@ -907,7 +899,13 @@ native = {}  # address -> name of our own function, from src/replaced.txt: "mang
 for line in (pathlib.Path(__file__).resolve().parents[1] / 'src/replaced.txt').read_text().splitlines():
     if line.strip() and line[0] != '#':
         lib, n, mine = line.split()
-        native[real(exports[lib.upper() + '.DLL', n])] = mine
+        if n[0] == '+':  # one without a name, by its place in the library
+            if lib in MODULES:
+                native[real(MODULES[lib] + int(n, 16))] = mine
+        elif (lib.upper() + '.DLL', n) in exports:
+            native[real(exports[lib.upper() + '.DLL', n])] = mine
+        else:
+            print('not in this game:', lib, n)
 
 
 def save(name, text):  # only what changed, so that only that is compiled again

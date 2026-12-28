@@ -36,6 +36,24 @@ u32 var(u32 o, const char *name, u32 *mask) {
     if (mask) *mask = M32(p + P_Mask);
     return o + M32(p + P_Offset);
 }
+u32 part(u32 o, const char *record, const char *member) {
+    u32 p = o ? find_field(class_of(o), record) : 0, m = p ? find_field(M32(p + P_Mask) /* here: which structure */, member) : 0;
+    return m ? o + M32(p + P_Offset) + M32(m + P_Offset) : 0;
+}
+u32 state_of(u32 o) {
+    u32 frame = o ? M32(o + 0xc) : 0, node = frame ? M32(frame + 0x1c) : 0;
+    return node ? M32(node + O_Name) : 0;
+}
+void each_actor(const std::function<void(u32)> &f) {
+    static u32 at; // where a level keeps its list: its first actor is the LevelInfo
+    u32 level = obj(player(), "XLevel"), info = obj(player(), "Level");
+    if (!level) return;
+    for (u32 o = 0x28; !at && o < 0x60; o += 4)
+        if (u32 d = M32(level + o); d > 0x10000 && d < 0xf0000000 && M32(d) == info) at = o;
+    if (!at) return;
+    for (u32 i = 0, n = M32(level + at + 4); i < n; i++)
+        if (u32 a = M32(M32(level + at) + 4 * i)) f(a);
+}
 bool flag(u32 o, const char *name) {
     u32 m = 0, a = var(o, name, &m);
     return a && M32(a) & m;
@@ -60,6 +78,17 @@ u32 find_object(const char *cls, const char *name) {
         if (!r && !strcasecmp(name_of(o).c_str(), name) && is_a(o, cls)) r = o;
     });
     return r;
+}
+u32 load_object(const char *cls, const char *name) {
+    static u32 load = core("?StaticLoadObject@UObject@@SAPAV1@PAVUClass@@PAV1@PBG2KPAVUPackageMap@@@Z"), root = core("?AddToRoot@UObject@@QAEXXZ");
+    static std::map<std::string, u32> known;
+    auto [i, fresh] = known.try_emplace(std::string(cls) + " " + name);
+    if (!fresh) return i->second;
+    u32 n = gwide(name);
+    i->second = guest_call(load, {find_object("Class", cls), 0, n, 0, 2 /* silently */, 0});
+    gfree(n);
+    if (i->second) guest_call(root, {}, i->second); // or it is thrown away with the level
+    return i->second;
 }
 u32 fname(const char *n) {
     static std::map<std::string, u32> made;
@@ -93,6 +122,21 @@ u32 run(u32 o, const char *function, std::initializer_list<Value> args) {
     for (u32 s : strings) gfree(M32(s));
     gfree(room);
     return r;
+}
+
+// Functions of the engine's own read what they are asked from a script: this is one, just long enough.
+static void native(u32 o, const char *exec, std::initializer_list<u8> code, void *result = nullptr, u32 size = 0) {
+    static u32 frame = gmalloc(64), at = gmalloc(64), to = gmalloc(64);
+    memset(&M8(frame), 0, 64), memset(&M8(to), 0, 64);
+    std::copy(code.begin(), code.end(), &M8(at));
+    M32(frame + 8) = o, M32(frame + 0xc) = at;
+    guest_call(export_addr("Engine", exec), {frame, to}, o);
+    if (result) memcpy(result, &M8(to), size);
+}
+void world_box(u32 o, float *box) { native(o, "?execGetWorldCollisionBox@AActor@@QAEXAAUFFrame@@QAX@Z", {0x27 /* true */, 0x16 /* that is all */}, box, 24); }
+void loop_anim(u32 o, const char *move) {
+    u32 n = fname(move);
+    native(o, "?execLoopAnim@AActor@@QAEXAAUFFrame@@QAX@Z", {0x21 /* a name */, (u8)n, (u8)(n >> 8), (u8)(n >> 16), (u8)(n >> 24), 0xb, 0xb, 0xb, 0xb, 0xb /* the rest as usual */, 0x16});
 }
 
 // --- hooks ---

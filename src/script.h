@@ -14,17 +14,23 @@ static inline u32 obj(u32 o, const char *n) { u32 a = o ? var(o, n) : 0; return 
 static inline s32 num(u32 o, const char *n) { return (s32)obj(o, n); }
 static inline float real(u32 o, const char *n) { u32 a = o ? var(o, n) : 0; return a ? F32(a) : 0; }
 bool flag(u32 object, const char *name);
+u32 part(u32 object, const char *record, const char *member); // address of a member of a structure among its variables
+u32 state_of(u32 object); // the name of the state it is in, as fname() gives it
+void world_box(u32 actor, float *box); // the room it takes: least x y z, most x y z
+void loop_anim(u32 actor, const char *move); // again and again
+void each_actor(const std::function<void(u32)> &f); // everything in this level
 void set_flag(u32 object, const char *name, bool on);
 std::string text(u32 object, const char *name);
 void put_string(u32 to, const std::string &s); // into one of the engine's strings
 u32 find_object(const char *cls, const char *name);
+u32 load_object(const char *cls, const char *name); // "Sound", "HPSounds.menu_sfx.GUI_Esc_Click3": from its file if need be, and kept
 void each_object(const std::function<void(u32)> &f);
 struct Value {
     const char *name;
     u32 v;
     const char *s = nullptr;
 };
-u32 run(u32 object, const char *function, std::initializer_list<Value> args = {}); // calls it; returns its result, if any
+u32 run(u32 object, const char *function, std::initializer_list<Value> args = {}); // calls it; returns its result, if any. Only functions written in script
 
 // around: called instead of a script function. It must call go() once, for the original: that also moves the script on.
 // result: where its answer goes.

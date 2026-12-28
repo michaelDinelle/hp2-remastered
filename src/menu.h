@@ -11,16 +11,18 @@ void menu_click(bool down);
 void menu_wheel(float up);
 void menu_scroll(float by);             // a finger moves the list
 bool menu_slides();                     // the pointer is on a slider
+std::string game_text(const char *file, const std::string &key); // launcher.cpp: from its own texts
 void menu_draw();                       // once per picture, after the game's own drawing
 void open_start();                      // the title
 void open_options();
+void open_pause();                      // the first game's; the second has a page of its own
 void open_load();
 void open_leave();
 void saved(const std::string &file);    // the game has just written a saved game
 void remember_picture();                // a small copy of what is on the screen, for the next saved game
 struct Settings {
     float lens = 1, bright = .5f, music = .7f, sound = .8f, speed = .5f;
-    bool full = false, invert = false, center = true, quaff = true, subtitles = true, sync = true, old_look = false, shake = true, malfoid = false;
+    bool full = false, invert = false, center = true, quaff = true, subtitles = true, sync = true, old_look = false, shake = true, malfoid = false, broom = false;
     int difficulty = 1;
 };
 extern Settings settings;

@@ -3,6 +3,7 @@
 #include <TargetConditionals.h>
 constexpr bool PAD = TARGET_OS_IPHONE; // an iPad or iPhone
 #include "cpu.h"
+#include "game.h"
 #include <initializer_list>
 #include <stdio.h>
 #include <stdlib.h>
@@ -99,6 +100,8 @@ template <auto F, Kind K> void native(Ctx *c) {
 #define STD(name, ...) reg(name, &native<+[] __VA_ARGS__, STD_>)
 #define CDECL(name, ...) reg(name, &native<+[] __VA_ARGS__, CDECL_>)
 #define METHOD(...) thunk_addr(&native<+[] __VA_ARGS__, THIS_>)
+#define REPLACE_C(name, ...) \
+    void name(Ctx *c) { do_call<CDECL_>(c, +[] __VA_ARGS__); } // the same for a plain function
 #define REPLACE(name, ...) \
     void name(Ctx *c) { do_method(c, +[] __VA_ARGS__); } // for a function listed in replaced.txt
 

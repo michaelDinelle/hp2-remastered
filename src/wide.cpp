@@ -3,6 +3,7 @@
 #include "script.h"
 #include "touch.h"
 #include "video.h"
+#include "first.h"
 
 float lens = 1; // the player's wish, from the options
 static u32 find_canvas() {
@@ -15,7 +16,7 @@ static float border;                           // 0 no film borders, 1 all the w
 int shift_x; // how far flat pictures move to the right just now
 std::string words[2]; // what is said in a scene, for this picture
 std::string said;     // the same, until the next line
-bool skipping() { return console() && flag(console(), "bFastForwarding"); }
+bool skipping() { return console() && flag(console(), HP == 1 ? "bFastForwardMode" : "bFastForwarding"); }
 float since_skip() {
     static u64 began, ended = 0;
     static bool was;
@@ -51,11 +52,11 @@ static void choose_lens(u32 at, u32 turn) {
     bool cut = way > 64 * 64;
     for (int i = 0; i < 2; i++) cut |= abs((s16)(M32(turn + 4 * i) - turned[i])) > 2200, turned[i] = M32(turn + 4 * i);
     u32 h = player(), cam = obj(h, "Cam"), scenes = obj(obj(h, "myHUD"), "managerCutScene");
-    bool scene = cam && scenes && M8(var(cam, "CameraMode")) == 7 && flag(scenes, "bBothBordersActive");
+    bool scene = HP == 1 ? flag(obj(h, "myHUD"), "bCutSceneMode") : cam && scenes && M8(var(cam, "CameraMode")) == 7 && flag(scenes, "bBothBordersActive");
     if (cut) film = scene;
     else if (!scene) film = SDL_max(0.f, film - dt / 1.2f); // it flies back to Harry
 }
-float last_angle; // for tests
+float last_angle;
 void frame_size(Ctx *c) {
     u32 f = c->r[ECX], actor = obj(M32(f), "Actor"), at = actor ? var(actor, "FovAngle") : 0;
     if (old_look) return frame_size_game(c);
@@ -71,7 +72,7 @@ void frame_size(Ctx *c) {
 }
 bool grow; // render.cpp: this tile is a piece of a background
 void flat(float x, float y, float w, float h, u32 abgr); // render.cpp: a plain rectangle, in the game's own order of drawing
-static void in_the_middle(Call &k) {
+void in_the_middle(Call &k) {
     u32 canvas = find_canvas(), sx = var(canvas, "SizeX"), cx = var(canvas, "ClipX"), mx = var(viewport, "WindowsMouseX");
     s32 size = M32(sx);
     float clip = F32(cx), mouse = F32(mx);
@@ -83,16 +84,64 @@ static void in_the_middle(Call &k) {
 }
 // The camera, when we want to place it ourselves: the start menu, films.
 View view;
+extern float eye[3], eye_turn[3];
 void frame_master(Ctx *c) {
     u32 sp = c->r[ESP];
     if (view.on) {
         for (int i = 0; i < 3; i++) F32(sp + 8 + 4 * i) = view.at[i], M32(sp + 20 + 4 * i) = view.turn[i];
         if (u32 a = var(player(), "FovAngle"); a && view.angle) F32(a) = view.angle;
-    }
+    } else if constexpr (HP == 1) first_view(sp + 8, sp + 20);
     choose_lens(sp + 8, sp + 20);
+    for (int i = 0; i < 3; i++) eye[i] = F32(sp + 8 + 4 * i), eye_turn[i] = (s16)M32(sp + 20 + 4 * i) * (float)M_PI / 32768;
     frame_master_game(c);
 }
+float eye[3], eye_turn[3]; // where the picture just painted was seen from
+void eye_axes(float *f, float *r, float *u) { // ahead, to the right, up
+    float a = eye_turn[1], b = eye_turn[0];
+    f[0] = cosf(a) * cosf(b), f[1] = sinf(a) * cosf(b), f[2] = sinf(b);
+    r[0] = -sinf(a), r[1] = cosf(a), r[2] = 0;
+    u[0] = -cosf(a) * sinf(b), u[1] = -sinf(a) * sinf(b), u[2] = cosf(b);
+}
+bool on_picture(const float *p, float &x, float &y) {
+    float f[3], r[3], u[3], d = 0, a = 0, b = 0, k = width / 2.f / tanf(last_angle * (float)M_PI / 360);
+    eye_axes(f, r, u);
+    for (int i = 0; i < 3; i++) d += (p[i] - eye[i]) * f[i], a += (p[i] - eye[i]) * r[i], b += (p[i] - eye[i]) * u[i];
+    if (d < 1) return false;
+    x = width / 2.f + a / d * k, y = 240 - b / d * k;
+    return x > 0 && y > 0 && x < width && y < 480;
+}
+// How far behind Harry the camera fits. It has a body, a box that must fit on the way; and it looks a moment ahead, to where
+// the hand and Harry are taking it, so that it is already coming closer when it gets there.
+// target: what it looks at; d: from there to the camera; speed: of Harry; turning: radians a second
+float room_behind(u32 harry, u32 target, const float *d, u32 speed, float turning, float full) {
+    static u32 check = export_addr("Engine", "?SingleLineCheck@ULevel@@UAEHAAUFCheckResult@@PAVAActor@@ABVFVector@@2KV4@E@Z"), hit = gmalloc(64), from = gmalloc(12), to = gmalloc(12);
+    const float ahead = .3f, half = 11;
+    u32 body;
+    memcpy(&body, &half, 4);
+    auto room = [&](float t) { // T seconds from now
+        float a = turning * t, x[3] = {d[0] * cosf(a) - d[1] * sinf(a), d[0] * sinf(a) + d[1] * cosf(a), d[2]};
+        for (int i = 0; i < 3; i++) {
+            F32(from + 4 * i) = F32(target + 4 * i) + (i < 2 ? F32(speed + 4 * i) * t : 0);
+            F32(to + 4 * i) = F32(from + 4 * i) + x[i] * full;
+        }
+        memset(&M8(hit), 0, 64), F32(hit + 36) = 1;
+        if (guest_call(check, {hit, harry, to, from, 4 /* the level itself */, body, body, body, 0}, obj(harry, "XLevel"))) return full;
+        return full * SDL_clamp(F32(hit + 36), 0.f, 1.f);
+    };
+    float fits = room(0);
+    for (float t = ahead / 5; t < ahead * .9f; t += ahead / 5)
+        if (float r = room(t); r > 1) fits = SDL_min(fits, r + (full - r) * t / ahead); // a start inside a wall says nothing
+    return fits;
+}
+float clear_way(u32 a, u32 b) { // how much of the way from one place to another is free of the level itself, 0 to 1
+    static u32 check = export_addr("Engine", "?SingleLineCheck@ULevel@@UAEHAAUFCheckResult@@PAVAActor@@ABVFVector@@2KV4@E@Z"), hit = gmalloc(64);
+    memset(&M8(hit), 0, 64), F32(hit + 36) = 1;
+    return guest_call(check, {hit, player(), b, a, 4, 0, 0, 0, 0}, obj(player(), "XLevel")) ? 1 : SDL_clamp(F32(hit + 36), 0.f, 1.f);
+}
+void border_here(float how_far) { border = SDL_clamp(how_far, 0.f, 1.f), border_drawn = !old_look; }
+void no_flat(bool on) { no_tiles = on; }
 void init_wide() {
+    if constexpr (HP == 1) return init_first();
     // The menu book is made for 640 x 480: its buttons get that much canvas, in the middle...
     hook("RenderUWindow", "HPConsole", [](Call &k) {
         if (shopping()) return k.go();
@@ -116,7 +165,6 @@ void init_wide() {
     // where the hand and Harry are taking it, so that it is already coming closer when it gets there.
     hook("CheckCollisionWithWorld", "BaseCam", [](Call &k) {
         if (old_look) return k.go();
-        static u32 check = export_addr("Engine", "?SingleLineCheck@ULevel@@UAEHAAUFCheckResult@@PAVAActor@@ABVFVector@@2KV4@E@Z"), hit = gmalloc(64), from = gmalloc(12), to = gmalloc(12);
         static float yaw, turning;
         u32 at = var(k.self, "vDestPosition"), target = var(obj(k.self, "CamTarget"), "Location"), harry = player(), speed = var(harry, "Velocity");
         u32 now_at = var(k.self, "fCurrLookAtDistance"), dest = var(k.self, "fDestLookAtDistance");
@@ -130,22 +178,7 @@ void init_wide() {
         float y = atan2f(d[1], d[0]), step = remainderf(y - yaw, 2 * (float)M_PI);
         yaw = y;
         turning += (SDL_clamp(step / dt, -6.f, 6.f) - turning) * SDL_min(1.f, dt * 12);
-        const float ahead = .3f, half = 11;
-        u32 body;
-        memcpy(&body, &half, 4);
-        auto room = [&](float t) { // how far from Harry it fits, T seconds from now
-            float a = turning * t, x[3] = {d[0] * cosf(a) - d[1] * sinf(a), d[0] * sinf(a) + d[1] * cosf(a), d[2]};
-            for (int i = 0; i < 3; i++) {
-                F32(from + 4 * i) = F32(target + 4 * i) + (i < 2 ? F32(speed + 4 * i) * t : 0);
-                F32(to + 4 * i) = F32(from + 4 * i) + x[i] * full;
-            }
-            memset(&M8(hit), 0, 64), F32(hit + 36) = 1;
-            if (guest_call(check, {hit, harry, to, from, 4 /* the level itself */, body, body, body, 0}, obj(harry, "XLevel"))) return full;
-            return full * SDL_clamp(F32(hit + 36), 0.f, 1.f);
-        };
-        float fits = room(0);
-        for (float t = ahead / 5; t < ahead * .9f; t += ahead / 5)
-            if (float r = room(t); r > 1) fits = SDL_min(fits, r + (full - r) * t / ahead); // a start inside a wall says nothing
+        float fits = room_behind(harry, target, d, speed, turning, full);
         float best = wish > fits ? wish + (fits - wish) * (1 - expf(-dt * 14)) : wish;
         best = SDL_min(best, wall);
         for (int i = 0; i < 3; i++) F32(at + 4 * i) = F32(target + 4 * i) + d[i] * best;

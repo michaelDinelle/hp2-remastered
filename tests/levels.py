@@ -11,7 +11,7 @@ def play(level):
     name = level.split('.')[0]
     script = out / f'{name}.txt'
     script.write_text(f'2700 shot {out}/{name}.bmp\n3000 quit\n')
-    env = os.environ | {'COS_HIDDEN': '1', 'COS_LOG': '1', 'COS_SCRIPT': str(script), 'COS_HOME': str(out / f'home-{name}')}
+    env = {'COS_ART': str(pathlib.Path(__file__).resolve().parent.parent / 'build/art') + '/'} | os.environ | {'COS_HIDDEN': '1', 'COS_LOG': '1', 'COS_SCRIPT': str(script), 'COS_HOME': str(out / f'home-{name}')}
     try:
         p = subprocess.run([program, game, level], env=env, capture_output=True, timeout=25)
         text, code = p.stderr.decode('utf-8', 'replace'), p.returncode

@@ -154,7 +154,8 @@ float ui_text(const std::string &s, float size, float x, float y, int align, Col
     Color shade = 0x000000ff & top;
     float d = SDL_max(size * .045f, .5f);
     x = roundf(x * l.by) / l.by, y = roundf(y * l.by) / l.by;
-    quad(l.p.id, x - pad + d, y - l.ascent / l.by + d, l.p.w / l.by, h, 0, 0, 1, 1, shade, shade);
+    if ((top >> 24) + (top >> 16 & 255) + (top >> 8 & 255) > 200) // dark letters on something bright have none
+        quad(l.p.id, x - pad + d, y - l.ascent / l.by + d, l.p.w / l.by, h, 0, 0, 1, 1, shade, shade);
     quad(l.p.id, x - pad, y - l.ascent / l.by, l.p.w / l.by, h, 0, 0, 1, 1, top, bottom);
     return w;
 }
@@ -172,23 +173,6 @@ std::vector<std::string> wrap(const std::string &s, float size, float w, int sty
     if (!l.empty()) o.push_back(l);
     return o;
 }
-void ui_frame(float x, float y, float w, float h, float alpha, bool blue) {
-    // HP2confirmload: a wooden frame of 244 x 124 with the night sky inside
-    const Picture &p = picture("HP2_Menu.Icons.HP2confirmload");
-    Color c = 0xffffff00 | (u32)(alpha * 255);
-    const float X[] = {0, 16, 231, 247}, Y[] = {0, 16, 111, 127};
-    float b = 13, dx[] = {x, x + b, x + w - b, x + w}, dy[] = {y, y + b, y + h - b, y + h};
-    if (!blue) { // clouds of the right size
-        const Picture &sky = picture("HP2_Menu.Icons.HP2TopMiddle");
-        float iw = w - 2 * b, ih = h - 2 * b, k = SDL_max(iw, ih);
-        ui_picture(sky, x + b, y + b, iw, ih, c, .5f - iw / k / 2, .5f - ih / k / 2, .5f + iw / k / 2, .5f + ih / k / 2);
-    } else
-        ui_rect(x + 4, y + 4, w - 8, h - 8, 0x2a3160ff & c, 0x1c2148ff & c);
-    for (int i = 0; i < 3; i++)
-        for (int j = 0; j < 3; j++)
-            if (i != 1 || j != 1)
-                ui_picture(p, dx[i], dy[j], dx[i + 1] - dx[i], dy[j + 1] - dy[j], c, X[i] / p.w, Y[j] / p.h, X[i + 1] / p.w, Y[j + 1] / p.h);
-}
 void ui_show(unsigned to, int x, int y, int w, int h, int all_w, int all_h, float bright) {
     ui_begin();
     glBindFramebuffer(GL_FRAMEBUFFER, to), glViewport(0, 0, all_w, all_h);
@@ -204,7 +188,7 @@ void ui_clip(float x, float y, float w, float h) {
     glEnable(GL_SCISSOR_TEST), glScissor(onto.x + (int)(x * k), onto.y + (int)((480 - y - h) * k), (int)(w * k), (int)(h * k));
 }
 static GLuint small_fbo, small_world;
-static void keep_world() { // before anything is drawn over it
+void ui_keep() { // before anything is drawn over it
     int w = SDL_max(1, SDL_min(canvas_w, 960)), h = SDL_max(1, w * canvas_h / canvas_w);
     static int sw, sh;
     if (!small_fbo) glGenFramebuffers(1, &small_fbo), glGenTextures(1, &small_world);
@@ -221,26 +205,3 @@ static void keep_world() { // before anything is drawn over it
     ui_begin();
 }
 void ui_world(float x, float y, float w, float h, float u0, float v0, float u1, float v1) { quad(small_world, x, y, w, h, u0, 1 - v0, u1, 1 - v1, ~0u, ~0u); }
-void ui_blur(float k) {
-    keep_world();
-    if (k <= 0) return;
-    int w = canvas_w / 4, h = canvas_h / 4;
-    static int bw, bh;
-    if (!blur_fbo) glGenFramebuffers(1, &blur_fbo), glGenTextures(2, blur_tex);
-    if (bw != w || bh != h)
-        for (GLuint t : blur_tex) {
-            glBindTexture(GL_TEXTURE_2D, t), glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, bw = w, bh = h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-            for (GLenum e : {GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER}) glTexParameteri(GL_TEXTURE_2D, e, GL_LINEAR);
-            for (GLenum e : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T}) glTexParameteri(GL_TEXTURE_2D, e, GL_CLAMP_TO_EDGE);
-        }
-    GLuint d = glGetUniformLocation(program, "dir");
-    glDisable(GL_BLEND), glViewport(0, 0, w, h), glBindFramebuffer(GL_FRAMEBUFFER, blur_fbo), glUniform1i(u_mode, 1);
-    for (int i = 0; i < 4; i++) {
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, blur_tex[i & 1], 0);
-        i & 1 ? glUniform2f(d, 0, 1.4f / h) : glUniform2f(d, 1.4f / w, 0);
-        quad(i ? blur_tex[!(i & 1)] : canvas_color, 0, 0, width, 480, 0, 1, 1, 0, ~0u, ~0u);
-    }
-    ui_begin();
-    Color c = 0xb0b0c000 | (u32)(k * 255);
-    quad(blur_tex[1], 0, 0, width, 480, 0, 1, 1, 0, c, c);
-}

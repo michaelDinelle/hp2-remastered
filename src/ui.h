@@ -24,10 +24,9 @@ static inline void ui_rect(float x, float y, float w, float h, Color c) { ui_rec
 float ui_text(const std::string &s, float size, float x, float y, int align = LEFT, Color top = 0xffffffff, Color bottom = 0, int style = BOOK); // y: base line; returns the width
 float text_width(const std::string &s, float size, int style = BOOK);
 std::vector<std::string> wrap(const std::string &s, float size, float w, int style = BOOK);
-void ui_frame(float x, float y, float w, float h, float alpha = 1, bool blue = false); // the game's gold wood with night sky, or blue paper, inside
 void ui_clip(float x = 0, float y = 0, float w = 0, float h = 0); // only inside this; nothing: everywhere again
 void ui_world(float x, float y, float w, float h, float u0 = 0, float v0 = 0, float u1 = 1, float v1 = 1); // the game itself, small, as it looks now, or a part of it
-void ui_blur(float amount);                   // the game's picture behind everything goes soft and dark
+void ui_keep();                               // the game's picture as it is now, for ui_world
 
 // letters.mm
 bool draw_letters(const std::string &s, int style, float px, std::vector<u32> &rgba, int &w, int &h, float &advance, float &ascent);

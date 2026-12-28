@@ -3,7 +3,8 @@ art/malfoid is what art/malfoid.blood (a Bloodshot program) made: malfoid.txt, p
 paintings. She stands as the girls of the game do; here she is put on the bones of the one she plays, so that all his moves,
 his height and his scenes are hers. Bones, moves, his Quidditch kit and the strands of his hair, under our strokes in hers,
 are read from the player's own HPModels.u.
-doll.py --keep BAKED art/malfoid keeps what the Bloodshot program wrote."""
+doll.py --keep BAKED art/malfoid keeps what the Bloodshot program wrote; doll.py --joints art/malfoid GAME, with the second game,
+writes joints.txt: every point as its joints see it, for the first game, whose people have other bones and stand otherwise."""
 
 import pathlib, struct, sys
 
@@ -26,8 +27,15 @@ if args[0] == '--keep':
         kept / 'strokes.png', optimize=True
     )
     sys.exit()
+JOINTS = args[0] == '--joints'
+if JOINTS:
+    args = [*args[1:], '-']
 P = Package(pathlib.Path(args[1]) / 'System/HPModels.u')
 FROM = {e[3].lower(): e[6] for e in P.exports}
+FIRST = 'skdracomesh' not in FROM  # the first game: he is in another file, with bones of his own name
+if FIRST:
+    P = Package(pathlib.Path(args[1]) / 'System/HarryPotter.u')
+    FROM = {e[3].lower(): e[6] for e in P.exports}
 folder, out = pathlib.Path(args[0]), pathlib.Path(args[2])
 
 
@@ -76,8 +84,11 @@ class Model:
         return P.d[self.r.at - n * size : self.r.at]
 
 
-GIRL = Model('skhermioneMesh')  # she was made on the bones all girls have
-FACE = [b[0].lower() for b in GIRL.bones[6:40]]  # from the head to the last brow
+if FIRST:
+    GIRL, FACE = None, []
+else:
+    GIRL = Model('skhermioneMesh')  # she was made on the bones all girls have
+    FACE = [b[0].lower() for b in GIRL.bones[6:40]]  # from the head to the last brow
 HAIR = {
     'bone01': 1,
     'bone02': 1,
@@ -97,7 +108,7 @@ for line in (folder / 'malfoid.txt').read_text().splitlines():
         x, y, z, tie = rest.split(' ', 3)
         points.append((float(x), float(y), float(z)))
         t = [
-            (n.lower() if n.lower() in GIRL.pose else 'bip01 ' + n.lower(), float(w or 1))
+            (n.lower() if FIRST or n.lower() in GIRL.pose else 'bip01 ' + n.lower(), float(w or 1))
             for n, _, w in (t.partition(':') for t in tie.split('|'))
         ]
         ties.append([(n, w / sum(x for _, x in t)) for n, w in t])
@@ -134,6 +145,62 @@ def moved():
                 assert far[k] < 0.5, spot
                 go.setdefault(k, np.zeros((len(MOODS), 3)))[m] = dx, s * dy, dz
     return go
+
+
+def simple(n):
+    """A joint as the first game has it: one for the head, one for a finger, and the skirt of a robe."""
+    n = n.removeprefix('bip01 ')
+    return n[:-1] if 'finger' in n and n[-2:] in ('01', '11', '21') else 'skirt' if n.startswith('cloak') else n
+
+
+if JOINTS:
+    lines, frame = [], {simple(n): GIRL.pose[n] for n in GIRL.pose if simple(n) == n.removeprefix('bip01 ')}
+    frame['skirt'] = frame['pelvis']
+    for p, tie in zip(points, ties):
+        t = {}
+        for n, w in tie:
+            k = HAIR.get(n, 1)
+            for m, x in ({'head': 1} if n in FACE else {'head': k, 'spine2': 1 - k} if n in HAIR else {simple(n): 1}).items():
+                if x:
+                    t[m] = t.get(m, 0) + w * x
+        lines.append('p ' + ' '.join(f'{m.replace(" ", "_")}:{w:.4g}:' + ','.join(f'{v:.3f}' for v in frame[m][0].T @ (np.array(p) - frame[m][1])) for m, w in t.items()))
+    for k, g in sorted(moved().items()):
+        lines.append(f'g {k} ' + ' '.join(f'{v:.3f}' for v in (g @ frame['head'][0]).ravel()))
+    (folder / 'joints.txt').write_text('\n'.join(lines) + '\n')
+    sys.exit()
+
+
+def stand_first(to):
+    """The same on the bones of the first game."""
+    bone = {n.split(' ', 1)[-1]: n for n in to.pose}
+    bone |= {m: bone[o] for m, o in (('spine2', 'spine1'), ('l finger2', 'l finger1'), ('r finger2', 'r finger1')) if m not in bone}
+    cloth = [(np.array(p), t) for p, t in zip(to.points, to.ties) if t and any(n.startswith('bone_') for n, _ in t)]
+    spots = np.array([p for p, _ in cloth])
+    where, held = [], []
+    for line in (folder / 'joints.txt').read_text().splitlines():
+        kind, rest = line.split(' ', 1)
+        if kind != 'p':
+            continue
+        q, t, skirt = np.zeros(3), {}, 0
+        for part in rest.split():
+            n, w, at = part.split(':')
+            n, w, at = n.replace('_', ' '), float(w), np.array([float(v) for v in at.split(',')])
+            rot, place = to.pose[bone['pelvis' if n == 'skirt' else n]]
+            q += w * (rot @ at + place)
+            if n == 'skirt':
+                skirt += w
+            else:
+                t[bone[n]] = t.get(bone[n], 0) + w
+        if skirt:  # what moves his robe there moves hers
+            far = np.linalg.norm(spots - q, axis=1)
+            near = far.argsort()[:3]
+            share = 1 / (far[near] + 0.5) ** 2
+            for k, s in zip(near, share / share.sum()):
+                whole = sum(w for _, w in cloth[k][1])
+                for n, w in cloth[k][1]:
+                    t[n] = t.get(n, 0) + skirt * s * w / whole
+        where.append(q), held.append([(n, w) for n, w in t.items() if w > 0.004])
+    return where, held
 
 
 def stand(to):
@@ -197,7 +264,7 @@ def bring(package, cls, outer, what):
 
 engine = bring('Core', 'Package', 0, 'Engine')
 cls = {n: bring('Core', 'Class', engine, n) for n in ('Texture', 'Palette', 'SkeletalMesh', 'Animation')}
-theirs = bring('Core', 'Package', 0, 'HPModels')
+theirs = bring('Core', 'Package', 0, 'HarryPotter' if FIRST else 'HPModels')
 skins = bring('Core', 'Package', theirs, 'Skins')
 
 
@@ -219,7 +286,7 @@ def export(kind, what, make):
 
 def his_painting():
     """The painting of Draco's head."""
-    r = Reader(P.d, FROM['skdracotex2'])
+    r = Reader(P.d, FROM['skdracotex0' if FIRST else 'skdracotex2'])
     colours = dict(properties(P, r))['Palette'].split('.')[-1].lower()
     r.idx(), r.raw('I')
     px = np.frombuffer(P.d, np.uint8, r.idx(), r.at)
@@ -246,14 +313,23 @@ def her_head():
     def swing(v):
         return 1 - abs(v % 2 - 1)
 
-    front = at(178 + (x - 84) / 1.5, (12 + (y - 58) / 0.92).clip(12, 118))  # what is hair in it, and not skin, the blue tells
-    hair = np.maximum((1 - step(0.5, 0.62, front[..., 2] / front[..., 0].clip(1))) * (1 - step(126, 138, y)), 1 - step(96, 108, y))
-    hair *= (y > 36) & (y < 142) & (x < 169)
     a = swing((x + 2.6 * step(80, 150, y) * np.sin((y - 84) * 0.105) - 169) / 44) * 44 - 22  # across the falling hair, and along it
     b = swing(y / 118) * 50 - 25
     fall = x >= 169
+    if FIRST:  # his strands are at the left of his painting; over her brow they are swept aside
+        c, e = swing((x * 0.5 + y * 0.9) / 44) * 44 - 22, swing((x * 0.9 - y * 0.5) / 118) * 50 - 25
+        front = np.where(fall[..., None], at(27 + a, 57 + b * 1.6), at(27 + c, 57 + e * 1.6))
+        hair = np.maximum(fall, 1 - step(95, 106, y))
+        return painted(front, hair, K)
+    front = at(178 + (x - 84) / 1.5, (12 + (y - 58) / 0.92).clip(12, 118))  # what is hair in it, and not skin, the blue tells
+    hair = np.maximum((1 - step(0.5, 0.62, front[..., 2] / front[..., 0].clip(1))) * (1 - step(126, 138, y)), 1 - step(96, 108, y))
+    hair *= (y > 36) & (y < 142) & (x < 169)
     front[fall], hair[fall] = at(42 + a * 0.62 - b * 0.78, 74 + a * 0.78 + b * 0.62)[fall], 1
 
+    return painted(front, hair, K)
+
+
+def painted(front, hair, K):
     def small(v):
         return v.reshape(256, K, 256, K, -1).mean((1, 3))
 
@@ -308,7 +384,7 @@ def pack(title, on, where, held, sides, mats, whose):
         for k, w in mine:
             pairs.append((k, int(w * 65535)))
             if whose[k] in go:
-                faces_of.append(struct.pack('<I', len(pairs) - 1) + (go[whose[k]] @ rot).astype('<f4').tobytes())
+                faces_of.append(struct.pack('<I', len(pairs) - 1) + (go[whose[k]] @ (np.eye(3) if FIRST else rot)).astype('<f4').tobytes())
             local.append(rot.T @ (pts[k] - at))
     assert sum(len(t) for t in held) == len(pairs), title
     expressions[title] = struct.pack('<I3fI', len(pairs), *local[0], len(faces_of)) + b''.join(faces_of)
@@ -357,25 +433,33 @@ def pack(title, on, where, held, sides, mats, whose):
 CLOTH = 0x100  # it has two sides
 go, expressions = moved(), {}
 hers = [(CLOTH, painting(i)) for i in range(3)]
-for title, original in (('MalfoidMesh', 'skDracoMesh'), ('MalfoidSnakeMesh', 'skdracosnakeMesh')):
+if FIRST:
+    stand, OUTFITS = stand_first, (('MalfoidMesh', 'skdracoMesh'),)
+    for line in (folder / 'joints.txt').read_text().splitlines():
+        if line[0] == 'g':
+            k, *v = line[2:].split()
+            go[int(k)] = np.array([float(x) for x in v]).reshape(-1, 3)
+else:
+    OUTFITS = (('MalfoidMesh', 'skDracoMesh'), ('MalfoidSnakeMesh', 'skdracosnakeMesh'))
+for title, original in OUTFITS:
     on = Model(original)
     pack(title, on, *stand(on), faces, hers, range(len(points)))
 
 # on the broom: his kit, her head. What is his head hangs on it alone; what is hers is painted with the head, and her neck.
-on = Model('skDracoQuidMesh')
+on = Model('skremdracoMesh' if FIRST else 'skDracoQuidMesh')
 where, held = stand(on)
-own = {k for k, t in enumerate(on.ties) if all(n in FACE for n, _ in t)}
+own = {k for k, t in enumerate(on.ties) if t and all(n in FACE or n.endswith(' head') for n, _ in t)}
 sides = [
     (int(m), *((int(on.wedges[c]['v']), int(on.wedges[c]['u']), int(on.wedges[c]['w'])) for c in (a, b, c))) for a, b, c, m in on.faces
 ]
 sides = [s for s in sides if not all(c[0] in own for c in s[1:])]
 kit = [(int(f), bring('Engine', 'Texture', skins, on.skins[int(i)].split('.')[-1])) for f, i in on.flags]
-neck = {k for k, t in enumerate(ties) if any(n == 'bip01 neck' for n, _ in t)}
+neck = {k for k, t in enumerate(ties) if any(simple(n) == 'neck' for n, _ in t)}
 top = [f for f in faces if f[0] == 2] + [f for f in faces if f[0] == 0 and any(c[0] in neck for c in f[1:])]
 n = len(on.points)
 middle = np.mean([where[k] for k in neck], 0)
 for k in {c[0] for f in top if f[0] == 0 for c in f[1:]} - neck:  # her neck stands on her own collar: here it goes down inside his
-    if ties[k][0][0] == 'bip01 spine2':
+    if simple(ties[k][0][0]) == 'spine2':
         where[k] = np.array([*(middle[:2] + (where[k][:2] - middle[:2]) * 0.55), where[k][2] - 1.2])
 sides += [(len(kit) + (m == 0), *((c[0] + n, c[1], c[2]) for c in cs)) for m, *cs in top]
 used = sorted({c[0] for s in sides for c in s[1:]})
@@ -408,9 +492,9 @@ gone = b''.join(
     for (c, n, _), (size, at) in zip(exports, places)
 )
 at = HEAD + len(table) + len(body)
-head = struct.pack('<IHHIIIIIII', 0x9E2A83C1, 79, 0, 1, len(names), HEAD, len(exports), at + len(came), len(imports), at)
+head = struct.pack('<IHHIIIIIII', 0x9E2A83C1, 76 if FIRST else 79, 0, 1, len(names), HEAD, len(exports), at + len(came), len(imports), at)
 out.write_bytes(head + b'MalfoidMalfoid!!' + struct.pack('<III', 1, len(exports), len(names)) + table + body + came + gone)
 print(f'  {out.name}: {out.stat().st_size // 1024} KB')
 out.with_suffix('.faces').write_bytes(
-    b''.join(expressions[t] for t in ('MalfoidMesh', 'MalfoidQuidMesh', 'MalfoidSnakeMesh'))
+    b''.join(expressions[t] for t in ('MalfoidMesh', 'MalfoidQuidMesh', 'MalfoidSnakeMesh') if t in expressions)
 )  # src/malfoid.cpp moves her face with them

@@ -174,6 +174,27 @@ static u32 seed = 1;
 void init_crt() {
     CDECL("malloc", (u32 n) { return gmalloc(n); });
     CDECL("free", (u32 p) { gfree(p); });
+    CDECL("realloc", (u32 p, u32 n) { return grealloc(p, n); });
+    CDECL("memcpy", (u32 d, u32 s, u32 n) { return memmove(&M8(d), &M8(s), n), d; });
+    CDECL("memset", (u32 d, u32 v, u32 n) { return memset(&M8(d), v, n), d; });
+    CDECL("memcmp", (u32 a, u32 b, u32 n) { return memcmp(&M8(a), &M8(b), n); });
+    static auto narrow = [](u32 to, u32 fmt, u32 args) -> u32 { // through the wide one: the rules are the same
+        u32 f = gwide(S(fmt));
+        for (u32 p = f; M16(p); p += 2) // but there %s means a narrow string
+            if (M16(p) == '%') {
+                do p += 2;
+                while (M16(p) && !isalpha(M16(p)) && M16(p) != '%');
+                if (M16(p) == 's') M16(p) = 'S';
+            }
+        std::string s;
+        for (char16_t c : format_wide(f, args)) s += (char)c;
+        gfree(f);
+        return strcpy(S(to), s.c_str()), (u32)s.size();
+    };
+    CDECL("vsprintf", (u32 to, u32 fmt, u32 args) { return narrow(to, fmt, args); });
+    reg("sprintf", [](Ctx *c) { u32 sp = c->r[ESP]; c->r[EAX] = narrow(M32(sp + 4), M32(sp + 8), sp + 12), c->r[ESP] += 4; });
+    reg("printf", [](Ctx *c) { c->r[EAX] = 0, c->r[ESP] += 4; });
+    CDECL("ftell", (u32 f) { return (u32)ftell(files[f]); });
     CDECL("memmove", (u32 d, u32 s, u32 n) { return memmove(&M8(d), &M8(s), n), d; });
     CDECL("wcslen", (u32 a) { return wlen(a); });
     CDECL("wcscpy", (u32 d, u32 s) { return memmove(&M8(d), &M8(s), 2 * wlen(s) + 2), d; });

@@ -6,9 +6,10 @@
 #include "video.h"
 #include <map>
 
-static u32 load(const char *kind, const char *name) { return run(player(), "DynamicLoadObject", {{"ObjectName", 0, name}, {"ObjectClass", find_object("Class", kind)}, {"MayFail", 1}}); }
-
-static const char *const parts[][2] = {{"HPModels.skDracoMesh", "Malfoid.MalfoidMesh"}, {"HPModels.skDracoQuidMesh", "Malfoid.MalfoidQuidMesh"}, {"HPModels.skdracosnakeMesh", "Malfoid.MalfoidSnakeMesh"}};
+static const int OUTFITS = HP == 1 ? 2 : 3;
+static const char *const first[][2] = {{"HarryPotter.skdracoMesh", "Malfoid.MalfoidMesh"}, {"HarryPotter.skremdracoMesh", "Malfoid.MalfoidQuidMesh"}, {}};
+static const char *const second[][2] = {{"HPModels.skDracoMesh", "Malfoid.MalfoidMesh"}, {"HPModels.skDracoQuidMesh", "Malfoid.MalfoidQuidMesh"}, {"HPModels.skdracosnakeMesh", "Malfoid.MalfoidSnakeMesh"}};
+static const auto &parts = HP == 1 ? first : second;
 
 // --- her face ---
 // Every line of the game is marked with a mood, and its scripts ask for an expression to go with it; but nearly nobody was ever
@@ -31,7 +32,7 @@ static bool plays;
 
 static void read_faces() {
     FILE *f = fopen((game_dir + "/System/Malfoid.faces").c_str(), "rb");
-    for (int i = 0; f && i < 3; i++) {
+    for (int i = 0; f && i < OUTFITS; i++) {
         struct {
             u32 pairs;
             float first[3];
@@ -56,6 +57,11 @@ static std::string plain(const std::string &s) { // letters only: how a line is 
     return o;
 }
 static Mood mood_of_line(float &much) { // the game's list of lines says it: PC_Drc_HouseCup_17=[Happy]What?!
+    extern std::string said;
+    if constexpr (HP == 1) { // here nothing does: one can only listen
+        much = .75f;
+        return said.find("Potter!") != std::string::npos || said.find("!!") != std::string::npos ? MAD : said.find('?') != std::string::npos ? DISGUSTED : SMUG;
+    }
     static std::map<std::string, std::string> marks;
     if (marks.empty()) {
         std::string all;
@@ -68,7 +74,6 @@ static Mood mood_of_line(float &much) { // the game's list of lines says it: PC_
             if (e < b) marks[plain(all.substr(e + 1, b - e - 1))] = plain(all.substr(a, e - a));
         }
     }
-    extern std::string said;
     std::string line = plain(said), mark = marks.count(line) ? marks[line] : "";
     if (mark == "mad" || line.find("howmanytimes") != std::string::npos) return MAD; // that one is marked as normal, but listen to it
     if (mark == "happy") return SHOCKED;                                               // it stands for surprised, too
@@ -78,7 +83,9 @@ static Mood mood_of_line(float &much) { // the game's list of lines says it: PC_
 }
 static bool plays_malfoy(u32 o) {
     u32 m = obj(o, "Mesh");
-    return m && (m == loaded[0][0] || m == loaded[1][0] || m == loaded[2][0]);
+    for (auto &l : loaded)
+        if (m && m == l[HP == 1]) return true; // there she has a place of her own, here she is inside his
+    return false;
 }
 static void make_faces() {
     static float is[MOODS];
@@ -111,6 +118,7 @@ static void make_faces() {
             if (!strcasecmp(move.c_str(), "disgust")) mood = DISGUSTED;
             if (!strcasecmp(move.c_str(), "negative")) mood = MAD;
             if (!strcasecmp(move.c_str(), "positive")) mood = SMUG;
+            if (HP == 1 && strcasestr(move.c_str(), "talk")) mood = mood_of_line(much); // whoever talks is heard
         }
     }
     bool moved = false;
@@ -128,28 +136,38 @@ static void make_faces() {
                 }
 }
 
+// In the first game nobody asks for his model by its name: whoever wears the one gets the other. Also in a saved game.
+static void dress() {
+    static u32 mesh;
+    if (!mesh) mesh = var(player(), "Mesh") - player();
+    each_actor([](u32 o) {
+        for (int i = 0; i < OUTFITS; i++)
+            if (u32 to = loaded[i][plays]; to && M32(o + mesh) == loaded[i][!plays]) M32(o + mesh) = to;
+    });
+}
 void malfoid_tick() { // before every picture
+    if (HP == 1 && player() && loaded[0][0]) dress();
     if (plays && player()) make_faces();
     if (plays == settings.malfoid || !player()) return;
-    static u32 keep = export_addr("Core", "?AddToRoot@UObject@@QAEXXZ");
-    for (int i = 0; i < 3; i++)
+    for (int i = 0; i < OUTFITS; i++)
         for (int k = 0; k < 2; k++)
             if (!loaded[i][k]) {
-                u32 m = load("SkeletalMesh", parts[i][k]);
+                u32 m = load_object("SkeletalMesh", parts[i][k]); // for good: or it would be thrown out between levels, with the other's inside
                 if (!m) {
                     logf_("no model %s\n", parts[i][k]);
                     settings.malfoid = plays;
                     return;
                 }
-                guest_call(keep, {}, m), loaded[i][k] = m; // or it would be thrown out between levels, with the other's inside
+                loaded[i][k] = m;
             }
     if (!faces[0].at) read_faces();
+    plays = settings.malfoid;
+    logf_("Malfoy is played by %s\n", plays ? "Malfoid" : "Draco");
+    if (HP == 1) return; // see dress()
     static const u32 inside[][2] = {{0x28, 0x54}, {0x84, 0x90}, {0xa8, 0xc0}, {0xd8, 0x250}}; // between them lie four empty lists that know their file
     for (auto &m : loaded)
         for (auto &r : inside)
             for (u32 at = r[0]; at < r[1]; at += 4) std::swap(M32(m[0] + at), M32(m[1] + at));
-    plays = settings.malfoid;
-    logf_("Malfoy is played by %s\n", plays ? "Malfoid" : "Draco");
 }
 
 // Whoever plays him, turning before the camera: for the options.
@@ -166,19 +184,22 @@ void malfoid_stage(bool on, bool titled) {
         return;
     }
     if (!titled && !ours) { // where the game's own camera stands
-        u32 cam = obj(h, "Cam"), at = cam ? var(cam, "Location") : var(h, "Location"), to = cam ? var(cam, "rCurrRotation") : var(h, "Rotation");
+        u32 cam = obj(h, "Cam"), at = cam ? var(cam, "Location") : var(h, "Location"), to = cam ? var(cam, HP == 1 ? "Rotation" : "rCurrRotation") : var(h, "Rotation");
         for (int i = 0; i < 3; i++) view.at[i] = F32(at + 4 * i), view.turn[i] = i ? (s32)M32(to + 4 * i) : 0;
         view.angle = 70, view.on = ours = true;
     }
     if (!figure) {
         static u32 spawn = export_addr("Engine", "?SpawnActor@ULevel@@UAEPAVAActor@@PAVUClass@@VFName@@PAV2@PAVAPawn@@VFVector@@VFRotator@@2HH@Z");
-        figure = guest_call(spawn, {load("Class", "Engine.Effects"), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}, here), level = here;
+        figure = guest_call(spawn, {load_object("Class", "Engine.Effects"), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}, here), level = here;
         if (!figure) return;
-        M32(var(figure, "Mesh")) = load("SkeletalMesh", "HPModels.skDracoMesh");
+        M32(var(figure, "Mesh")) = load_object("SkeletalMesh", parts[0][0]);
         M8(var(figure, "DrawType")) = 2, M8(var(figure, "AmbientGlow")) = 110, F32(var(figure, "LifeSpan")) = 0;
         set_flag(figure, "bHidden", false);
-        static u32 play = export_addr("Engine", "?PlayAnim@AActor@@QAEHVFName@@_NMMMW4EAnimType@@0@Z");
-        guest_call(play, {fname("Idle"), 1, 0x3f800000, 0, 0, 0, 0}, figure);
+        if constexpr (HP == 1) loop_anim(figure, "Talk");
+        else {
+            static u32 play = export_addr("Engine", "?PlayAnim@AActor@@QAEHVFName@@_NMMMW4EAnimType@@0@Z");
+            guest_call(play, {fname("Idle"), 1, 0x3f800000, 0, 0, 0, 0}, figure);
+        }
     }
     static float last; // in the middle of a game the world stands still behind the options; not so on this stage
     static double then;

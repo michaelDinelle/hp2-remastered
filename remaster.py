@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Harry Potter and the Chamber of Secrets (2002, PC), made native from your own copy.
+"""An old Harry Potter game (which one: game.py), made native from your own copy.
 
   ./remaster "/path/to/your disc.iso"     the disc as a file, a drive with the disc in it, or a folder with the installed game
   ./remaster --for ipad                   mac, ipad or simulator (of an iPad); mac if left out
@@ -20,12 +20,12 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import game
+
 ROOT = Path(__file__).resolve().parent
 BUILD = ROOT / 'build'
 GAME, GEN, ART = (BUILD / d for d in ('game', 'translated', 'art'))
-NAME = 'Chamber of Secrets'
-LIBRARIES = ('ALAudio', 'Core', 'D3DDrv', 'Editor', 'Engine', 'Fire', 'Render', 'WinDrv', 'Window')
-KNOWN = '077e9c074d96e2c7f5ce754e789f3c30af89c47cf9dab231893d19f9a21c8116'  # those libraries in the version that is understood
+NAME, KEY = game.NAME, game.KEY
 HOST = {'Darwin': 'mac', 'Windows': 'windows'}.get(platform.system(), platform.system())
 
 
@@ -96,7 +96,7 @@ def find_copy():
     if (BUILD / 'game.from').exists():
         return Path((BUILD / 'game.from').read_text())
     places = [ROOT, ROOT.parent, Path.home() / 'Downloads', Path.home() / 'Desktop']
-    found = [f for p in places if p.is_dir() for f in sorted(p.glob('*.iso')) if 'chamber' in f.name.lower()]
+    found = [f for p in places if p.is_dir() for f in sorted(p.glob('*.iso')) if game.FILE in f.name.lower()]
     if not found:
         stop(
             'Where is your copy of the game?',
@@ -110,6 +110,7 @@ DROP = (
     'secdrv.sys',
     'drvmgt.dll',
     'game.exe',
+    'hp.exe',
     'sx.exe',
     '*.tmp',
     '*.016',
@@ -120,15 +121,27 @@ DROP = (
 
 
 def known(system):
-    files = [system / f'{n}.dll' for n in LIBRARIES]
+    files = [system / f'{n}.dll' for n in sorted(game.LIBRARIES)]
     if not all(f.exists() for f in files):
         return False
-    return hashlib.sha256(''.join(hashlib.sha256(f.read_bytes()).hexdigest() for f in files).encode()).hexdigest() == KNOWN
+    return hashlib.sha256(''.join(hashlib.sha256(f.read_bytes()).hexdigest() for f in files).encode()).hexdigest() == game.KNOWN
 
 
 def clone(a, b):
     b.parent.mkdir(parents=True, exist_ok=True)
     run('cp', '-cR', a, b)
+
+
+def from_open_disc(disc, to):
+    """The first game lies open on its disc; what is in English is in folders called 0."""
+    for d in ('System', 'Maps', 'Music', 'Textures', 'Sounds', 'Save'):
+        shutil.copytree(disc / (d if (disc / d).exists() else d.lower()), to / d, ignore=shutil.ignore_patterns('0', '1', '2', 'wavs'))
+        if (disc / d / '0').is_dir():
+            shutil.copytree(disc / d / '0', to / d, dirs_exist_ok=True)
+    for f in [*to.glob('*/*.*')]:  # the British texts, voices and pictures take the place of the American ones
+        if '.eng' in (kind := f.suffix.lower()):
+            other = next((o for o in f.parent.iterdir() if o.name.lower() == f.stem.lower() + {'.eng': '.int'}.get(kind, '.' + kind[5:])), None)
+            f.replace(other or f.with_suffix({'.eng': '.int'}.get(kind, '.' + kind[5:])))
 
 
 def from_disc(disc, tmp, to):
@@ -174,17 +187,23 @@ def unpack(copy):
     to = tmp / 'game'
     to.mkdir(parents=True)
     with step('Unpacking your copy'):
-        if (copy / 'System/Core.dll').exists():
-            for d in ('System', 'Maps', 'Music', 'Textures', 'Sounds'):
-                clone(copy / d, to / d)
+        if (copy / 'System/0/Default.ini').exists():
+            from_open_disc(copy, to)
+        elif (copy / 'System/Core.dll').exists():
+            for d in ('System', 'Maps', 'Music', 'Textures', 'Sounds', 'Save'):
+                if (copy / d).exists():
+                    clone(copy / d, to / d)
         elif copy.is_dir():
             from_disc(copy, tmp, to)
         else:
             need('7z')
             run('7z', 'x', '-y', f'-o{tmp / "disc"}', copy)
-            from_disc(tmp / 'disc', tmp, to)
+            if (tmp / 'disc/System/0/Default.ini').exists():
+                from_open_disc(tmp / 'disc', to)
+            else:
+                from_disc(tmp / 'disc', tmp, to)
     if not known(to / 'System'):
-        stop('This is another edition of the game than the one that is understood so far (PC, United Kingdom, 2002).')
+        stop(f'This is another edition of the game than the one that is understood so far (PC, United Kingdom, {game.YEAR}).')
     for f in list(to.rglob('*')):
         if any(Path(f.name.lower()).match(p) for p in DROP):
             f.unlink()
@@ -282,13 +301,13 @@ def link_mac(built):
         shutil.copytree(ROOT / 'lib/mac/SDL3.framework', sdl, symlinks=True)
     thin = []
     for to, flags, objects in built:
-        exe = to / 'chamber'
+        exe = to / KEY
         if not newer(exe, *objects):
             system = [x for f in ('OpenGL', 'AppKit', 'CoreText', 'CoreGraphics') for x in ('-framework', f)]
             paths = ['-Wl,-rpath,@executable_path/../Frameworks', f'-Wl,-rpath,{BUILD}/mac']
             run('clang++', *flags[:3], '-o', exe, *objects, f'-F{BUILD}/mac', '-framework', 'SDL3', *system, *paths)
         thin.append(exe)
-    exe = BUILD / 'mac' / 'chamber'
+    exe = BUILD / 'mac' / KEY
     run('lipo', '-create', *thin, '-output', exe)
     return exe
 
@@ -296,15 +315,17 @@ def link_mac(built):
 # --- pictures ---
 def draw(py):
     malfoid = GAME / 'System/Malfoid.u'
-    if newer(ART / 'done', *ROOT.rglob('art/*'), ROOT / 'tools/icon.py', ROOT / 'tools/doll.py') and malfoid.exists():
+    if newer(ART / 'done', *ROOT.rglob('art/*'), *(ROOT / f'tools/{t}.py' for t in ('icon', 'doll', 'skin'))) and malfoid.exists():
         return
     with step('Drawing the new pictures'):
         shutil.rmtree(ART, ignore_errors=True)
         shutil.copytree(ROOT / 'art', ART, ignore=shutil.ignore_patterns('malfoid*'))
         with ThreadPoolExecutor() as side:
-            doll = side.submit(run, py, ROOT / 'tools/doll.py', ROOT / 'art/malfoid', GAME, malfoid)
-            run(py, ROOT / 'tools/icon.py', GAME, ART / 'icon.png')
-            doll.result()
+            doll = side.submit(run, py, ROOT / 'tools/doll.py', ROOT / 'art/malfoid', GAME, malfoid) if game.ICON else side.submit(int)
+            skin = side.submit(run, py, ROOT / 'tools/skin.py', GAME, ART) if game.SKIN else side.submit(int)
+            if game.ICON:
+                run(py, ROOT / 'tools/icon.py', GAME, ART / 'icon.png')
+            doll.result(), skin.result()
         (ART / 'done').touch()
 
 
@@ -341,8 +362,8 @@ def frame_mac(pictures):
 def pack_mac(new, exe):
     app = ROOT / f'{NAME}.app'
     with step(f'Putting together {app.name}'):
-        shutil.copy(exe, new / 'Contents/MacOS/chamber')
-        run('install_name_tool', '-delete_rpath', f'{BUILD}/mac', new / 'Contents/MacOS/chamber')
+        shutil.copy(exe, new / 'Contents/MacOS' / KEY)
+        run('install_name_tool', '-delete_rpath', f'{BUILD}/mac', new / 'Contents/MacOS' / KEY)
         run('codesign', '-s', '-', '-f', new)
         run('codesign', '--verify', '--deep', '--strict', new)
         shutil.rmtree(app, ignore_errors=True)
@@ -364,7 +385,7 @@ def pack_ipad(bundle, sim):
                 '  Open Xcode, Settings, Accounts, and add your Apple Account (a free one will do), then start again.',
             )
     remembered = BUILD / 'ipad.id'
-    bundle = bundle or (remembered.read_text() if remembered.exists() and not sim else f'local.{team.lower() or "simulator"}.chamber')
+    bundle = bundle or (remembered.read_text() if remembered.exists() and not sim else f'local.{team.lower() or "simulator"}.{KEY}')
     if not sim:
         remembered.write_text(bundle)  # the same next time, or it would be another app with other saved games
     icons = work / 'Assets.xcassets/AppIcon.appiconset'
@@ -406,7 +427,7 @@ def main():
     a.add_argument('--universal', action='store_true', help='mac: for Apple silicon and Intel in one app')
     a.add_argument('--id', help='ipad: the bundle identifier to sign with')
     a.add_argument('--check', action='store_true', help='let the finished game open every level, unseen, and look for trouble')
-    a.add_argument('--program', action='store_true', help='only build/mac/chamber, for tests')
+    a.add_argument('--program', action='store_true', help='only the program itself, for tests')
     o = a.parse_args()
     if HOST != 'mac':
         stop('So far this needs a Mac.')
@@ -415,7 +436,7 @@ def main():
     copy = (o.copy or find_copy()).expanduser().resolve()
     if not copy.exists():
         stop(f'{copy} does not exist.')
-    print(f'\nChamber of Secrets, for {dict(mac="Mac", ipad="iPad", simulator="the iPad simulator")[o.target]}, from {copy.name}\n')
+    print(f'\n{NAME}, for {dict(mac="Mac", ipad="iPad", simulator="the iPad simulator")[o.target]}, from {copy.name}\n')
     need('clang++')
     builds = [*flags_for(o.target, o.universal)]
     with ThreadPoolExecutor() as side:  # what does not wait for something else runs beside it
@@ -431,7 +452,7 @@ def main():
         if o.target == 'mac':
             exe = link_mac(built)
         else:
-            lib = BUILD / 'ipad' / 'libchamber.a'
+            lib = BUILD / 'ipad' / 'libgame.a'
             lib.unlink(missing_ok=True)
             run('ar', 'rcs', lib, *built[0][2])
         pictures.result()
@@ -441,7 +462,7 @@ def main():
         made = pack_mac(frame.result(), exe)
         if o.check:
             with step('Opening every level'):
-                run(py, ROOT / 'tests/levels.py', made / 'Contents/MacOS/chamber', made / 'Contents/Resources/game', BUILD / 'check')
+                run(py, ROOT / 'tests/levels.py', made / 'Contents/MacOS' / KEY, made / 'Contents/Resources/game', BUILD / 'check')
     else:
         made = pack_ipad(o.id, o.target == 'simulator')
     print(f'\nDone in {time.time() - start:.0f} seconds:\n  {made}')

@@ -40,4 +40,4 @@ bool shopping();       // someone offers something: yes or no
 bool flying();         // on a broom or in the car
 bool dueling();
 bool learning();       // a spell lesson: arrows follow the shape
-extern float lens;
+extern float lens, last_angle; // the player's wish; how wide the last picture was, in degrees

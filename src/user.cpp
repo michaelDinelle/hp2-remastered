@@ -4,6 +4,8 @@
 #include "script.h"
 #include "menu.h"
 #include "touch.h"
+#include "aim.h"
+#include "first.h"
 #include <deque>
 #include <functional>
 #include <map>
@@ -56,7 +58,7 @@ void make_window(int w, int h) {
     else if (SDL_Rect r; !hidden && SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &r)) { // a wide window, most of the screen
         h = SDL_min(r.h * .85, r.w * .85 * 9 / 16), w = h * 16 / 9;
     }
-    window = SDL_CreateWindow("Harry Potter and the Chamber of Secrets", w, h,
+    window = SDL_CreateWindow(GAME_TITLE, w, h,
                               SDL_WINDOW_OPENGL | (TARGET_OS_SIMULATOR ? 0 : SDL_WINDOW_HIGH_PIXEL_DENSITY) | /* simulators paint every point on the processor */ (hidden ? SDL_WINDOW_HIDDEN : SDL_WINDOW_RESIZABLE) | (PAD ? SDL_WINDOW_FULLSCREEN | SDL_WINDOW_BORDERLESS : 0));
     if (!window) fatal("no window: %s", SDL_GetError());
     if (!PAD) SDL_StartTextInput(window); // there it would bring up the keyboard
@@ -184,11 +186,13 @@ static void move(double x, double y);
 static std::deque<std::pair<u64, int>> soon; // things to let go of in a moment
 static void press_for_a_moment(int which) { button(which, true), soon.push_back({now_ns() + 60000000, which}); }
 static void key(int v, bool on);
+bool scene_on();
 void tap_key(int v) { key(v, true), soon.push_back({now_ns() + 90000000, 1000 + v}); } // the game looks once a picture: a key must stay down for some
 
 // The game's own menus know only the mouse: arrows carry its pointer to the next button that way, Enter presses.
 static bool in_book(int v, bool on) {
     if (menu_open() || !game_menu_open()) return false;
+    if (HP == 1 && story_open() && (v == 13 || v == 32 || v == 27 || v == 39 || v == 'D')) return on ? story_next(v == 27), true : true;
     static const int ways[][3] = {{38, 0, -1}, {40, 0, 1}, {37, -1, 0}, {39, 1, 0}, {'W', 0, -1}, {'S', 0, 1}, {'A', -1, 0}, {'D', 1, 0}};
     if (v == 13 || v == 32) return on ? press_for_a_moment(0), true : true;
     for (auto &w : ways) {
@@ -245,6 +249,14 @@ static void key(int v, bool on) {
                 if (v == a[0]) sent[v] = a[1];
         if (shopping() && (v == 13 || v == 27)) return answer(v == 13);
     }
+    if (HP == 1 && v == 13 && scene_on()) { // Enter ends a scene
+        if (on) first_skip();
+        return;
+    }
+    if (HP == 1 && v == 27 && player()) { // Esc: our pause, not the game's
+        if (on) open_pause();
+        return;
+    }
     if (sent[v]) v = sent[v];
     bool was = down[v];
     down[v] = on;
@@ -257,6 +269,10 @@ static void button(int which, bool on) { // 0 left, 1 right, 2 middle
         if (which == 0) menu_click(on);
         if (which == 1 && on) menu_press(M_BACK);
         if (on || !down[g[which]]) return;
+    }
+    if (HP == 1 && story_open()) {
+        if (on && which == 0) story_next(false);
+        return;
     }
     static const int v[] = {1, 2, 4}, m[] = {WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN};
     down[v[which]] = on;
@@ -279,6 +295,9 @@ static void script() {
     static long when = -1;
     static u64 start = now_ns();
     static std::deque<std::pair<u64, int>> up;
+    static u64 waits; // for a spell lesson to want something drawn: the clock stands still
+    if (waits && !tracing()) return;
+    if (waits) start += now_ns() - waits, waits = 0;
     u64 t = now_ns() - start;
     while (!up.empty() && up.front().first < t) {
         int v = up.front().second;
@@ -303,12 +322,13 @@ static void script() {
         int x = 0, y = 0;
         sscanf(a, "%d %d", &x, &y);
         logf_("script: %s %s\n", c, a);
+        if (!strcmp(c, "await")) return void(waits = now_ns());
         if (!strcmp(c, "key")) key(x, true), up.push_back({t + 80000000, x});
         else if (!strcmp(c, "press")) key(x, true);
         else if (!strcmp(c, "release")) key(x, false);
         else if (!strcmp(c, "click")) button(x, true), up.push_back({t + 80000000, -x - 1});
         else if (!strcmp(c, "hold") || !strcmp(c, "let")) button(x, *c == 'h');
-        else if (!strcmp(c, "mouse")) move(mouse_x + x, mouse_y + y);
+        else if (!strcmp(c, "mouse")) play_look(x, y);
         else if (!strcmp(c, "at")) move(x, y);
         else if (!strcmp(c, "text")) for (; *a; a++) post(focus, WM_CHAR, *a, 1);
         else if (!strcmp(c, "exec")) console(a);
@@ -321,7 +341,7 @@ static void script() {
         else if (!strcmp(c, "cam")) view.on = sscanf(a, "%f %f %f %d %d %f", &view.at[0], &view.at[1], &view.at[2], &view.turn[0], &view.turn[1], &view.angle) > 2;
         else if (!strcmp(c, "where")) {
             u32 p = var(player(), "Location"), r = var(player(), "Rotation");
-            u32 cam = obj(player(), "Cam"), now = cam ? var(cam, "rCurrRotation") : r, to = cam ? var(cam, "rDestRotation") : r;
+            u32 cam = obj(player(), "Cam"), now = cam ? var(cam, HP == 2 ? "rCurrRotation" : "Rotation") : r, to = cam && HP == 2 ? var(cam, "rDestRotation") : now;
             logf_("%u ms harry at %.1f %.1f %.1f turned %d %d; camera %d %d, wants %d %d; %s %s, body %s, scale %.2f\n", ticks(), F32(p), F32(p + 4), F32(p + 8), M32(r), (s16)M32(r + 4), M32(now), M32(now + 4), M32(to), M32(to + 4), name_of(class_of(player())).c_str(), name_of(player()).c_str(), name_of(obj(player(), "Mesh")).c_str(), real(player(), "DrawScale"));
         }
         else if (!strcmp(c, "list")) each_object([&](u32 o) { if (!is_a(o, a)) return;
@@ -333,7 +353,7 @@ static void script() {
             float p[3] = {};
             int yaw = 0;
             sscanf(a, "%63s %63s", who, mesh), sscanf(a, "%*s %f %f %f %d", p, p + 1, p + 2, &yaw);
-            u32 m = *c == 'w' ? run(player(), "DynamicLoadObject", {{"ObjectName", 0, mesh}, {"ObjectClass", find_object("Class", "SkeletalMesh")}, {"MayFail", 1}}) : 0;
+            u32 m = *c == 'w' ? load_object("SkeletalMesh", mesh) : 0;
             std::vector<u32> all;
             each_object([&](u32 o) { if (is_a(o, who) && var(o, "Location") && obj(o, "XLevel") == obj(player(), "XLevel") && !flag(o, "bHidden")) all.push_back(o); });
             logf_("%s: %d of them, mesh %x\n", who, (int)all.size(), m);
@@ -348,6 +368,13 @@ static void script() {
                     M32(var(o, "Rotation") + 4) = yaw, M32(var(o, "DesiredRotation") + 4) = yaw;
                     break; // one of them is enough
                 }
+        }
+        else if (!strcmp(c, "moves")) { // moves HarryPotter.skdracoAnims: all there are in it
+            u32 m = load_object("Animation", a), all = export_addr("Core", "?Names@FName@@0V?$TArray@PAUFNameEntry@@@@A"), find = export_addr("Engine", "?GetAnimSeq@UAnimation@@UAEPAUFMeshAnimSeq@@VFName@@@Z");
+            logf_("moves of %s:", a);
+            for (u32 i = 0; m && i < M32(all + 4); i++) // of every word the engine knows
+                if (u32 w = M32(M32(all) + 4 * i); w && guest_call(find, {w}, m)) logf_(" %s", utf8(w + 0xc).c_str());
+            logf_("\n");
         }
         else if (!strcmp(c, "can")) { // can Draco Walk: does he know this move?
             char who[64] = {}, what[64] = {};
@@ -381,6 +408,24 @@ static void script() {
         else if (!strcmp(c, "take")) take(a);
         else if (!strcmp(c, "cut")) take(nullptr);
         else if (!strcmp(c, "pad")) pad_button(atoi(a), strchr(a, ' ') && atoi(strchr(a, ' '))); // a controller's button and 1 or 0
+        else if (!strcmp(c, "aim")) { // what a spell could hit: from here, or "aim all" in this level
+            void aim_report(), aim_all();
+            *a ? aim_all() : aim_report();
+        }
+        else if (!strcmp(c, "show")) { // show console bNoDrawWorld: a variable, as a number, a yes or no, and a word
+            char who[64] = {}, what[64] = {};
+            sscanf(a, "%63s %63s", who, what);
+            u32 h = player(), o = !strcmp(who, "console") ? ::console() : !strcmp(who, "book") ? book() : !strcmp(who, "hud") ? obj(h, "myHUD") : !strcmp(who, "level") ? obj(h, "Level") : !strcmp(who, "cam") ? obj(h, "Cam") : h, v = var(o, what);
+            logf_("show %s.%s: %d %.3f %s %s, state %x\n", name_of(o).c_str(), what, v ? M32(v) : 0, v ? F32(v) : 0, flag(o, what) ? "yes" : "no", v && M32(v) > 0x10000 && M32(v) < 0x7fff0000 && M32(M32(v) + 0x24) ? name_of(M32(v)).c_str() : "", state_of(o));
+        }
+        else if (!strcmp(c, "shape")) each_actor([](u32 l) { // what a spell lesson wants drawn, in the picture
+            if (!is_a(l, "SpellLearnTrigger") || !obj(l, "SpellGesture")) return;
+            u32 p = var(obj(l, "SpellGesture"), "Points");
+            float k = .8f * width / 2.f / tanf(last_angle * (float)M_PI / 360);
+            logf_("shape:");
+            for (u32 i = 0; i < M32(p + 4); i++) logf_(" %.1f,%.1f", width / 2.f + (F32(M32(p) + 12 * i) - .5f) * k, 240 - (.5f - F32(M32(p) + 12 * i + 4)) * k);
+            logf_("\n");
+        });
         else if (!strcmp(c, "crash")) M32(0) = 1; // to see whether the report is good
         else if (!strcmp(c, "chapter")) { // chapter GSTATE070 Grounds_hub.unr: go there as the story does
             char st[32] = {}, map[64] = {};
@@ -394,7 +439,9 @@ static void script() {
             u32 h = player(), to = export_addr("Engine", "?FarMoveActor@ULevel@@UAEHPAVAActor@@VFVector@@HH@Z");
             guest_call(to, {h, *(u32 *)p, *(u32 *)(p + 1), *(u32 *)(p + 2), 0, 1}, M32(var(h, "XLevel")));
             M32(var(h, "Rotation") + 4) = yaw;
-            if (u32 cam = obj(h, "Cam")) M32(var(cam, "rDestRotation") + 4) = yaw;
+            M32(var(h, "ViewRotation") + 4) = yaw;
+            if (u32 cam = obj(h, "Cam"); HP == 2 && cam) M32(var(cam, "rDestRotation") + 4) = yaw;
+            if constexpr (HP == 1) first_face(yaw);
         }
         else if (!strcmp(c, "fonts")) each_object([&](u32 o) {
             if (!is_a(o, "Font")) return;
@@ -434,25 +481,31 @@ void play_stick(float x, float y) {
         if (want[i] != down_now[i]) key(keys[i], down_now[i] = want[i]);
     stick_x = go ? x / l : 0, stick_y = go ? y / l : 0, by_thumb = touch;
 }
-bool looking(); // touch.cpp: another finger turns the view
+bool play_way(float &x, float &y) { return x = stick_x, y = stick_y, x || y; }
 void init_steps() {
-    hook("PlayerInput", "harry", [](Call &k) {
+    init_aim();
+    if constexpr (HP == 2) hook("PlayerInput", "harry", [](Call &k) {
         k.go();
         if ((!stick_x && !stick_y) || flying() || dueling()) return;
         u32 ahead = var(k.self, "aForward"), side = var(k.self, "aStrafe");
         float much = SDL_max(fabsf(F32(ahead)), fabsf(F32(side)));
         F32(ahead) = much * stick_y, F32(side) = much * stick_x;
         // With one thumb the view comes round by itself, or Harry would go sideways for ever.
-        if (u32 cam = obj(k.self, "Cam"); by_thumb && much > 0 && settings.center && !looking() && cam && M8(var(cam, "CameraMode")) == 3)
+        if (u32 cam = obj(k.self, "Cam"); by_thumb && much > 0 && settings.center && !looking() && !aiming() && cam && M8(var(cam, "CameraMode")) == 3)
             M32(var(cam, "rDestRotation") + 4) += (s32)(stick_x * (stick_y < -.5f ? .35f : 1) * 62 * step_seconds * 65536 / 360);
     });
 }
-void play_look(float dx, float dy) { move(mouse_x + dx, mouse_y + dy); }
+void play_look(float dx, float dy) { // the hand turns the view
+    if (HP == 1 && tracing()) return trace_by(dx * (.25f + .75f * settings.speed), dy * (.25f + .75f * settings.speed));
+    if (aiming()) aim_moved();
+    if (HP == 1 && !menu_open() && first_free()) first_look(dx, dy);
+    else move(mouse_x + dx, mouse_y + dy);
+}
 void play_point(float x, float y) { move(x, y); }
 bool scene_on() { // a scene has the camera, and the player has none of Harry
     u32 h = player();
     if (!h || menu_open()) return false;
-    return flag(console(), "bFastForwarding") || flag(h, "bIsCaptured") || film_borders();
+    return skipping() || flag(h, "bIsCaptured") || film_borders();
 }
 // A controller plays the keys and the mouse.
 static SDL_Gamepad *pad;
@@ -484,7 +537,7 @@ static void pad_sticks() {
     float x = axis(SDL_GAMEPAD_AXIS_LEFTX), y = -axis(SDL_GAMEPAD_AXIS_LEFTY), u = axis(SDL_GAMEPAD_AXIS_RIGHTX), v = axis(SDL_GAMEPAD_AXIS_RIGHTY);
     if (bool p = x || y; p || pushed) play_stick(x, y), pushed = p;
     if (bool t = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 9000; t != trigger) button(0, trigger = t);
-    if ((u || v) && !menu_open()) move(mouse_x + u * fabsf(u) * 1100 * dt, mouse_y + v * fabsf(v) * 750 * dt);
+    if ((u || v) && !menu_open()) play_look(u * fabsf(u) * 1100 * dt, v * fabsf(v) * 750 * dt);
 }
 static bool away;
 static bool over_window(float &x, float &y) { // asks the screen: SDL knows of no mouse in the window until it moves
@@ -548,7 +601,7 @@ static void pump() {
             by_pad = false;
             float x = e.motion.x, y = e.motion.y;
             to_picture(x, y);
-            if (SDL_GetWindowRelativeMouseMode(window)) move(mouse_x + e.motion.xrel, mouse_y + e.motion.yrel);
+            if (SDL_GetWindowRelativeMouseMode(window)) play_look(e.motion.xrel, e.motion.yrel);
             else move(x, y);
             break;
         }
@@ -735,6 +788,9 @@ void init_user() {
     STD("MessageBoxW", (u32, u32 t, u32 c, u32 kind) -> u32 { return logf_("message: %s: %s\n", utf8(c).c_str(), utf8(t).c_str()), 1; });
     STD("ImmAssociateContext", (u32, u32) -> u32 { return 0; });
     STD("17", () {}); // InitCommonControls
+    STD("RegisterHotKey", (u32, u32, u32, u32) -> u32 { return 1; });
+    STD("UnregisterHotKey", (u32, u32) -> u32 { return 1; });
+    BOTH("PostThreadMessage", (u32, u32, u32, u32) -> u32 { return 1; });
     STD("OpenClipboard", (u32) -> u32 { return 0; });
     STD("joyGetNumDevs", () -> u32 { return 0; });
     STD("joyGetDevCapsA", (u32, u32, u32) -> u32 { return 165; });

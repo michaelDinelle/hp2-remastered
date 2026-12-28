@@ -15,7 +15,7 @@ static std::string user_dir() {
     static std::string d = [] {
         const char *e = getenv("COS_HOME");
         std::string h = e ? e : game_dir + "/../home";
-        mkdir(h.c_str(), 0755);
+        mkdir(h.c_str(), 0755), mkdir((h + "/Save").c_str(), 0755);
         return h;
     }();
     return d;
@@ -51,7 +51,18 @@ std::string host_path(std::string p) {
     for (char &c : p)
         if (c == '\\') c = '/';
     if (!strncasecmp(p.c_str(), "c:/user/harry potter ii", 23)) return user_dir() + p.substr(23); // our own folder is enough
+    if (HP == 1 && !strncasecmp(p.c_str(), "c:/user/harry potter", 20)) return user_dir() + p.substr(20);
     if (!strncasecmp(p.c_str(), "c:/user", 7)) return user_dir() + p.substr(7);
+    if (HP == 1) { // it kept the player's files among its own
+        size_t cut = p.rfind('/');
+        std::string name = p.substr(cut == p.npos ? 0 : cut + 1), folder = cut == p.npos ? "" : p.substr(cut > 4 ? cut - 4 : 0, cut > 4 ? 4 : cut);
+        if (!strcasecmp(name.c_str(), "Game.ini") || !strcasecmp(name.c_str(), "User.ini")) return user_dir() + "/" + name;
+        if (!strcasecmp(folder.c_str(), "save")) { // the pictures of the places came with the game
+            std::string own = user_dir() + "/Save/" + name, given = any_case(game_dir + "/Save/" + name);
+            return access(own.c_str(), F_OK) && !access(given.c_str(), F_OK) ? given : own;
+        }
+        if (!strcasecmp(name.c_str(), "save")) return user_dir() + "/Save";
+    }
     if (!strncasecmp(p.c_str(), "c:/cos", 6)) return any_case(game_dir + p.substr(6));
     if (p.size() > 1 && p[1] == ':') return any_case(game_dir + "/" + p.substr(p.size() > 2 && p[2] == '/' ? 3 : 2));
     return any_case(game_dir + "/System/" + p);
@@ -205,6 +216,12 @@ void init_kernel() {
         gil_unlock();
         pthread_exit(nullptr);
     });
+    for (const char *lock : {"InitializeCriticalSection", "DeleteCriticalSection", "EnterCriticalSection", "LeaveCriticalSection"}) reg(lock, &native<+[](u32) {}, STD_>); // it has only one thread
+    STD("GlobalFree", (u32 p) -> u32 { return gfree(p), 0; });
+    STD("GlobalAddAtomW", (u32) -> u32 { return 0xc123; });
+    STD("OutputDebugStringA", (u32 s) { logf_("%s", S(s)); });
+    STD("RegCreateKeyExW", (u32, u32, u32, u32, u32, u32, u32, u32 out, u32) -> u32 { return M32(out) = 1, 0; });
+    STD("RegCloseKey", (u32) -> u32 { return 0; });
     STD("CoCreateGuid", (u32 p) -> u32 { return arc4random_buf(&M8(p), 16), 0; });
     STD("CoInitialize", (u32) -> u32 { return 0; });
     STD("CoUninitialize", () {});

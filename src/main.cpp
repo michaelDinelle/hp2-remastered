@@ -288,7 +288,7 @@ int main(int argc, char **argv) {
     setvbuf(stderr, nullptr, _IOLBF, 0);
     std::string where = argc > 1 ? argv[1] : "";
     if (argc < 2) { // opened as an app: the game lies next to it, the player's own files in the Library
-        std::string home = std::string(getenv("HOME")) + (PAD ? "/Documents" : "/Library/Application Support/Chamber of Secrets"); // there the Files app shows the saved games
+        std::string home = std::string(getenv("HOME")) + (PAD ? "/Documents" : "/Library/Application Support/" GAME_NAME); // there the Files app shows the saved games
         mkdir(home.c_str(), 0755);
         setenv("COS_HOME", home.c_str(), 0);
         rename((home + "/log.txt").c_str(), (home + "/log-before.txt").c_str());
@@ -336,7 +336,7 @@ int main(int argc, char **argv) {
     setup_thread(c);
     std::string line = "Game.exe"; // the engine leaves out the first word
     for (int i = 2; i < argc; i++) line += " " + std::string(argv[i]);
-    if (argc < 3 || !strcmp(argv[2], "title")) line =  "Game.exe", line += " Grounds_Night.unr?title"; // behind our start menu
+    if (argc < 3 || !strcmp(argv[2], "title")) line =  "Game.exe", line += " " START_LEVEL "?title"; // behind our start menu
     launch(line);
     quit(0);
 }

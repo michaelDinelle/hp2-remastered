@@ -12,6 +12,7 @@ enum { AL_RELATIVE = 0x202, AL_PITCH = 0x1003, AL_POSITION, AL_DIRECTION, AL_VEL
 struct Buffer {
     std::vector<float> pcm; // two channels if stereo
     int rate = 22050, channels = 1, bits = 16;
+    int from = 0, to = 0; // the part that repeats, if not all of it
 };
 struct Source {
     std::vector<u32> queue;
@@ -19,7 +20,8 @@ struct Source {
     double pos = 0;   // sample inside it
     int state = AL_INITIAL;
     bool loop = false, relative = false, again = false, tune = false; // tune: fed again and again, as music is
-    float pitch = 1, gain = 1, place[3] = {}, reference = 1, rolloff = 1, farthest = 1e9f, left = 0, right = 0;
+    bool flat = false; // not in the world: side says where, -1 left to 1 right
+    float side = 0, pitch = 1, gain = 1, place[3] = {}, reference = 1, rolloff = 1, farthest = 1e9f, left = 0, right = 0;
 };
 static std::map<u32, Buffer> buffers;
 static std::map<u32, Source> sources;
@@ -38,7 +40,8 @@ static void loudness(const Source &s, float &l, float &r) {
     float under = s.reference + s.rolloff * (k - s.reference);
     if (under > 0) g *= s.reference / under;
     float pan = 0;
-    if (q > .0001f) {
+    if (s.flat) g = s.gain, pan = s.side;
+    else if (q > .0001f) {
         const float *f = facing, *u = facing + 3;
         float side[3] = {f[1] * u[2] - f[2] * u[1], f[2] * u[0] - f[0] * u[2], f[0] * u[1] - f[1] * u[0]};
         float n = sqrtf(side[0] * side[0] + side[1] * side[1] + side[2] * side[2]);
@@ -64,6 +67,7 @@ static void mix(float *to, int frames) {
             }
             Buffer &b = buffers[s.queue[s.at]];
             int n = (int)b.pcm.size() / b.channels;
+            if (s.loop && b.to > b.from && s.pos >= b.to) s.pos -= b.to - b.from;
             if (s.pos >= n || !n) {
                 s.pos = n ? s.pos - n : 0;
                 if (s.loop && s.queue.size() == 1 && n) continue;
@@ -76,8 +80,12 @@ static void mix(float *to, int frames) {
             for (int c = 0; c < b.channels; c++)
                 for (int t = 0; t < TAPS; t++) {
                     int x = k + t - TAPS / 2 + 1;
-                    if (x < 0 || x >= n) x = s.loop ? (x + n) % n : x < 0 ? 0 : n - 1;
-                    v[c] += b.pcm[x * b.channels + c] * f[t];
+                    const Buffer *from = &b;
+                    if (x < 0 && s.at > 0 && !s.loop) from = &buffers[s.queue[s.at - 1]], x += (int)from->pcm.size() / from->channels; // no seam between the pieces of a long one
+                    if (x >= n && s.at + 1 < s.queue.size() && from == &b) from = &buffers[s.queue[s.at + 1]], x -= n;
+                    int m = (int)from->pcm.size() / from->channels;
+                    if (x < 0 || x >= m) x = s.loop && from == &b ? (x + n) % n : x < 0 ? 0 : m - 1;
+                    if (from->channels == b.channels && m) v[c] += from->pcm[x * b.channels + c] * f[t];
                 }
             if (b.channels == 1) v[1] = v[0];
             s.left += dl, s.right += dr;
@@ -286,3 +294,132 @@ void sound_pause(bool pause) {
     was = pause;
     pause ? SDL_PauseAudioStreamDevice(out) : SDL_ResumeAudioStreamDevice(out);
 }
+
+// --- the older game: the mixer inside Galaxy.dll ---
+// The engine's half of that library decides what is heard, how loud and from where. It asks these few for the rest.
+struct Voice {
+    u32 source, sample;
+    bool stream = false, over = false;
+};
+static std::map<u32, Voice> voices;
+struct Sample {
+    u32 buffer;
+    bool stream;
+};
+static std::map<u32, Sample> samples;
+static u32 more; // the engine's function that hands over the next piece of a long one: voice, where to, bytes
+static float effects = 1;
+enum { S_Rate = 0x3c, V_Side = 0x16 }; // what the engine itself reads and writes
+REPLACE_C(glx_nothing, ()->u32 { return 0; })
+REPLACE_C(glx_voices, (u32 n)->u32 { return n; })
+REPLACE_C(glx_callback, (u32 f)->u32 { return more = f, start(), 0; })
+REPLACE_C(glx_volume, (u32 v, u32)->u32 { return effects = v / 127.f, 0; })
+REPLACE_C(glx_info, (u32 version, u32 driver)->u32 {
+    static u32 us = gwide("our own mixer");
+    return M32(version) = M32(driver) = us, 0;
+})
+REPLACE_C(glx_load, (u32 file, u32 how)->u32 { // a WAV in memory; of a long one only its head
+    u32 p = M32(file + 8), end = p + M32(file + 12), at = p + 12, data = 0, bytes = 0;
+    if (memcmp(&M8(p), "RIFF", 4)) return 0;
+    Buffer b;
+    for (; at + 8 <= end; at += 8 + (M32(at + 4) + 1 & ~1)) {
+        u32 n = M32(at + 4), in = at + 8;
+        if (!memcmp(&M8(at), "fmt ", 4)) {
+            b.channels = M16(in + 2), b.rate = M32(in + 4), b.bits = M16(in + 14);
+            if (M16(in) != 1) logf_("sound: unknown format %d\n", M16(in));
+        } else if (!memcmp(&M8(at), "smpl", 4) && n >= 60 && M32(in + 28)) b.from = M32(in + 44), b.to = M32(in + 48) + 1;
+        else if (!memcmp(&M8(at), "data", 4)) data = in, bytes = SDL_min(n, end - in);
+    }
+    bool stream = how & 8;
+    u32 n = stream ? 0 : bytes / (b.bits / 8);
+    b.pcm.resize(n);
+    for (u32 i = 0; i < n; i++) b.pcm[i] = b.bits == 16 ? (s16)M16(data + 2 * i) / 32768.f : (M8(data + i) - 128) / 128.f;
+    if (b.to > (int)n / b.channels) b.to = n / b.channels;
+    u32 s = gmalloc(0x48);
+    M32(s) = 0x504d4153, M32(s + S_Rate) = b.rate;
+    L;
+    samples[s] = {next_id, stream}, buffers[next_id++] = std::move(b);
+    return s;
+})
+static void drop(u32 v) {
+    auto i = voices.find(v);
+    if (i == voices.end()) return;
+    L;
+    Source &s = sources[i->second.source];
+    if (i->second.stream)
+        for (u32 b : s.queue) buffers.erase(b);
+    sources.erase(i->second.source), voices.erase(i), gfree(v);
+}
+REPLACE_C(glx_unload, (u32 s)->u32 {
+    std::vector<u32> gone;
+    for (auto &[v, x] : voices)
+        if (x.sample == s) gone.push_back(v);
+    for (u32 v : gone) drop(v);
+    L;
+    if (samples.count(s)) buffers.erase(samples[s].buffer), samples.erase(s), gfree(s);
+    return 0;
+})
+static void set_voice(u32 v, s32 rate, s32 loud, s32 side) {
+    L;
+    Voice &x = voices[v];
+    Source &s = sources[x.source];
+    if (rate > 0) s.pitch = (float)rate / buffers[samples[x.sample].buffer].rate;
+    if (loud >= 0) s.gain = loud / 32767.f * (s.tune ? .8f : effects); // the other slider is for effects only
+    if (side >= 0) s.side = side > 0x8000 ? 0 : (side - 0x4000) / 16384.f * .8f; // beyond: behind
+}
+static void feed_voice(u32 v) { // a second and a half ahead, so that a level can load meanwhile
+    Voice &x = voices[v];
+    if (!x.stream || x.over || !more) return;
+    Buffer like;
+    float ahead = 0;
+    {
+        L;
+        like = buffers[samples[x.sample].buffer];
+        Source &s = sources[x.source];
+        while (s.at > 1) buffers.erase(s.queue[0]), s.queue.erase(s.queue.begin()), s.at--;
+        for (u32 i = s.at; i < s.queue.size(); i++) ahead += (float)buffers[s.queue[i]].pcm.size() / like.channels / like.rate;
+    }
+    const u32 frames = like.rate / 4, bytes = frames * like.channels * like.bits / 8;
+    static u32 room = gmalloc(1 << 18);
+    for (int k = 0; k < 3 && ahead < 1.5f && !x.over; k++, ahead += .25f) {
+        u32 got = guest_call(more, {v, room, bytes});
+        x.over = (s32)got < (s32)bytes;
+        if ((s32)got <= 0) break;
+        Buffer b = like;
+        b.pcm.resize(got / (b.bits / 8));
+        for (u32 i = 0; i < b.pcm.size(); i++) b.pcm[i] = b.bits == 16 ? (s16)M16(room + 2 * i) / 32768.f : (M8(room + i) - 128) / 128.f;
+        L;
+        sources[x.source].queue.push_back(next_id), buffers[next_id++] = std::move(b);
+    }
+    L;
+    Source &s = sources[x.source];
+    if (s.state == AL_INITIAL && !s.queue.empty()) loudness(s, s.left, s.right), s.state = AL_PLAYING;
+}
+REPLACE_C(glx_start, (u32, u32 sample, s32 rate, s32 loud, s32 side, u32 first)->u32 {
+    if (!samples.count(sample)) return 0;
+    u32 v = gmalloc(0xa0);
+    {
+        L;
+        Sample &x = samples[sample];
+        voices[v] = {next_id, sample, x.stream};
+        Source &s = sources[next_id++];
+        s.flat = true, s.tune = side < 0;
+        if (!x.stream) s.queue = {x.buffer}, s.loop = buffers[x.buffer].to > 0;
+    }
+    set_voice(v, rate, loud, side < 0 ? 0x4000 : side);
+    L;
+    if (Source &s = sources[voices[v].source]; !samples[sample].stream) loudness(s, s.left, s.right), s.state = AL_PLAYING;
+    return v;
+})
+REPLACE_C(glx_control, (u32 v, s32 rate, s32 loud, s32 side)->u32 {
+    if (voices.count(v)) set_voice(v, rate, loud, side), feed_voice(v);
+    return 0;
+})
+REPLACE_C(glx_voice, (u32 v, u32 what, u32, u32)->u32 { // 2: does it still play
+    if (what != 2 || !voices.count(v)) return 0;
+    Voice &x = voices[v];
+    L;
+    int state = sources[x.source].state;
+    return state == AL_PLAYING || (state == AL_INITIAL && !x.over) || (x.stream && !x.over);
+})
+REPLACE_C(glx_stop, (u32 v)->u32 { return drop(v), 0; })

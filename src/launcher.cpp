@@ -15,7 +15,7 @@ void init_wide();
 void init_malfoid();
 bool asleep();                // user.cpp
 void sound_pause(bool pause); // sound.cpp
-#define TITLE "Grounds_Night.unr?title"
+#define TITLE START_LEVEL "?title"
 bool pump_messages(); // user.cpp: false when the player wants to leave
 
 static u32 core(const char *n) {
@@ -43,7 +43,9 @@ static u32 make_malloc() {
 }
 
 // --- what it reports ---
+extern std::string bound_for; // menu.cpp
 static void report(const std::string &s) {
+    if (HP == 1 && s.compare(0, 10, "NextURL = ") == 0) bound_for = s.substr(10); // its loading screen has just been shown
     static bool show = getenv("COS_LOG");
     if (show) logf_("| %s\n", s.c_str());
 }
@@ -270,6 +272,22 @@ static void parse(Ini &ini, const std::vector<u8> &d) {
         }
     }
 }
+static void modern_keys(Ini &f) { // once: today's hands are on W A S D. Afterwards they are the player's own
+    static const Section keys = {{"W", "MoveForward | Button bBroomPitchUp"}, {"S", "MoveBackward | Button bBroomPitchDown"},
+                                 {"A", "RotLeft | StrafeLeft | Button bBroomYawLeft"}, {"D", "RotRight | StrafeRight | Button bBroomYawRight"},
+                                 {"Space", "Jump | Button bBroomBoost"}, {"Shift", "Button bBroomBrake"}, {"Enter", ""}, {"Z", ""}};
+    for (auto &[name, s] : f.sections)
+        if (same(name, "Remaster")) return;
+    for (auto &[name, s] : f.sections) {
+        if (!same(name, "Engine.Input")) continue;
+        for (auto &k : keys) {
+            auto i = std::find_if(s.begin(), s.end(), [&](auto &x) { return same(x.first, k.first); });
+            i == s.end() ? s.push_back(k) : void(i->second = k.second);
+        }
+        f.sections.push_back({"Remaster", {{"Keys", "1"}}}), f.changed = true;
+        return;
+    }
+}
 static Ini *ini(u32 o, u32 name, bool make = false) {
     Config &c = configs[o];
     std::string n = name ? utf8(name) : c.system;
@@ -286,9 +304,19 @@ static Ini *ini(u32 o, u32 name, bool make = false) {
         bool there = read_file(f.path, d);
         if (there) parse(f, d);
         else if (!make) return nullptr;
+        if (HP == 1 && key.size() > 9 && !key.compare(key.size() - 9, 9, "/user.ini")) modern_keys(f);
         i = c.files.emplace(key, f).first;
     }
     return &i->second;
+}
+std::string game_text(const char *file, const std::string &key) { // what the game says in its own language: HPMenu.int, [text]
+    static std::map<std::string, Ini> known;
+    auto [i, fresh] = known.try_emplace(file);
+    if (std::vector<u8> d; fresh && read_file(host_path(std::string("C:\\cos\\System\\") + file + ".int"), d)) parse(i->second, d);
+    for (auto &[name, s] : i->second.sections)
+        for (auto &[k, v] : s)
+            if (same(k, key)) return v;
+    return "";
 }
 static Section *section(Ini *f, const std::string &name, bool make = false) {
     if (!f) return nullptr;
@@ -298,7 +326,22 @@ static Section *section(Ini *f, const std::string &name, bool make = false) {
     f->sections.push_back({name, {}});
     return &f->sections.back().second;
 }
+static const std::string *ours(const std::string &section, const std::string &key) { // what we know better than the file
+    static const std::map<std::string, std::string> all = {
+        {"engine.engine/gamerenderdevice", "D3DDrv.D3DRenderDevice"},
+        {"engine.engine/windowedrenderdevice", "D3DDrv.D3DRenderDevice"},
+        {"engine.engine/renderdevice", "D3DDrv.D3DRenderDevice"},
+        {"galaxy.galaxyaudiosubsystem/usedirectsound", "False"}, // its other way out, sound.cpp
+        {"galaxy.galaxyaudiosubsystem/outputrate", "44100Hz"},
+        {"firstrun/firstrun", "433"},
+    };
+    std::string n = section + "/" + key;
+    for (char &c : n) c = (char)tolower(c);
+    auto i = all.find(n);
+    return i == all.end() ? nullptr : &i->second;
+}
 static const std::string *value(u32 o, u32 s, u32 k, u32 file) {
+    if (const std::string *v = HP == 1 ? ours(utf8(s), utf8(k)) : nullptr) return v;
     if (Section *x = section(ini(o, file), utf8(s))) {
         std::string key = utf8(k);
         for (size_t i = x->size(); i-- > 0;) // of several with one name the engine means the last
@@ -465,7 +508,8 @@ void console(const char *command) { // as if typed in: the game's own commands a
 float step_seconds = 1 / 60.f;
 static float even(float real) {
     static float usual, owed;
-    if (filming() || skipping()) return real;
+    if (filming()) return real;
+    if (skipping()) return HP == 1 ? 1 / 20.f : real; // it has no other hurry
     if (real > .07f || usual == 0) return usual = SDL_min(real, 1 / 60.f), owed = 0, real; // a level was loading
     usual += (real - usual) * .06f, owed += real - usual;
     float back = SDL_clamp(owed * .08f, usual * -.12f, usual * .12f);
