@@ -8,6 +8,7 @@
 #include <dirent.h>
 #include <fnmatch.h>
 #include <map>
+#include <set>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -49,6 +50,8 @@ static void report(const std::string &s) {
     if (HP == 1 && s.compare(0, 10, "NextURL = ") == 0) bound_for = s.substr(10); // its loading screen has just been shown
     levels += s.compare(0, 10, "Load time ") == 0; // it is there. At "LoadMap: " a last picture of the old one is still to come
     static bool show = getenv("COS_LOG");
+    static std::set<std::string> said; // some scripts complain at every picture: once is enough
+    if (s.find("Accessed None") != std::string::npos && (said.size() > 500 || !said.insert(s).second)) return;
     if (show) logf_("| %s\n", s.c_str());
 }
 static u32 make_log() {
@@ -590,7 +593,10 @@ void launch(const std::string &command_line) {
         guest_call(tick, {bits}, engine);
         film_sound();
         float work = (now_ns() - t) / 1e6f;
-        if (work > 25) logf_("slow picture: %.0f ms, %u ms after the start\n", work, ticks()); // seen as a stutter: a player's log tells where
+        static u32 told, slow; // seen as a stutter: a player's log tells where, once a second
+        static float worst;
+        if (work > 25) slow++, worst = SDL_max(worst, work);
+        if (slow && ticks() - told > 1000) logf_("%u slow, the longest %.0f ms, %u ms after the start\n", slow, worst, told = ticks()), slow = 0, worst = 0;
         guest_call(rate, {}, engine);
         extern bool hidden;
         static double beat = getenv("COS_BEAT") ? atof(getenv("COS_BEAT")) : 0; // for tests
