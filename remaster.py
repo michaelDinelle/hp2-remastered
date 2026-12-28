@@ -308,7 +308,7 @@ def pack_ipad(bundle, sim):
                 '  Open Xcode, Settings, Accounts, and add your Apple Account (a free one will do), then start again.',
             )
     remembered = BUILD / 'ipad.id'
-    bundle = bundle or (remembered.read_text() if remembered.exists() else f'local.{team.lower() or "simulator"}.chamber')
+    bundle = bundle or (remembered.read_text() if remembered.exists() and not sim else f'local.{team.lower() or "simulator"}.chamber')
     if not sim:
         remembered.write_text(bundle)  # the same next time, or it would be another app with other saved games
     icons = work / 'Assets.xcassets/AppIcon.appiconset'
