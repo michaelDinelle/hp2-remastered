@@ -12,6 +12,7 @@
 #include <unistd.h>
 
 void init_wide();
+void init_malfoid();
 bool asleep();                // user.cpp
 void sound_pause(bool pause); // sound.cpp
 #define TITLE "Grounds_Night.unr?title"
@@ -498,6 +499,7 @@ void launch(const std::string &command_line) {
     guest_call(export_addr("Engine", "?Init@UGameEngine@@UAEXXZ"), {}, engine);
     logf_("the engine runs\n");
     init_wide();
+    init_malfoid();
     init_menu();
     void init_steps();
     init_steps();

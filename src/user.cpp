@@ -374,6 +374,10 @@ static void script() {
             each_object([&](u32 o) { if (is_a(o, who) && obj(o, "XLevel") == obj(player(), "XLevel")) run(o, "GotoState", {{"NewState", fname(what)}}); });
         }
         else if (!strcmp(c, "order")) run(player(), "ConsoleCommand", {{"Command", 0, a}}); // order SaveGame 0: what one could type into the console
+        else if (!strcmp(c, "mood")) { // mood 0: Malfoid is angry; 1 shocked, 2 smug, 3 disgusted, -1 herself again
+            extern void malfoid_mood(int);
+            malfoid_mood(atoi(a));
+        }
         else if (!strcmp(c, "take")) take(a);
         else if (!strcmp(c, "cut")) take(nullptr);
         else if (!strcmp(c, "pad")) pad_button(atoi(a), strchr(a, ' ') && atoi(strchr(a, ' '))); // a controller's button and 1 or 0

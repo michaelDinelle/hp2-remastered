@@ -14,6 +14,7 @@ static bool no_tiles;
 static float border;                           // 0 no film borders, 1 all the way in
 int shift_x; // how far flat pictures move to the right just now
 std::string words[2]; // what is said in a scene, for this picture
+std::string said;     // the same, until the next line
 bool skipping() { return console() && flag(console(), "bFastForwarding"); }
 float since_skip() {
     static u64 began, ended = 0;
@@ -182,7 +183,7 @@ void init_wide() {
     });
     hook("DrawText", "CutSceneManager", [](Call &k) {
         if (old_look) return k.go();
-        words[0] = text(k.self, "strText"), words[1] = text(k.self, "strCutCommentText"); // menu.cpp writes them
+        words[0] = said = text(k.self, "strText"), words[1] = text(k.self, "strCutCommentText"); // menu.cpp writes them
         if (skipping()) words[0].clear(), words[1].clear();
         no_tiles = true;
         k.go();

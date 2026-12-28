@@ -6,6 +6,7 @@
 enum { O_Name = 0x20, O_Class = 0x24, F_Super = 0x28, F_Next = 0x2c, S_Children = 0x38, S_Size = 0x3c, P_Offset = 0x48, P_Mask = 0x5c };
 static std::string entry(u32 e) { return e ? utf8(e + 0xc) : "None"; }
 std::string name_of(u32 o) { return o ? entry(M32(o + O_Name)) : "-"; }
+std::string name_at(u32 address) { return address ? entry(M32(address)) : "None"; }
 u32 class_of(u32 o) { return M32(o + O_Class); }
 bool is_a(u32 o, const char *cls) {
     for (u32 c = o ? class_of(o) : 0; c; c = M32(c + F_Super))

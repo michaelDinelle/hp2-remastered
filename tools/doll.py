@@ -91,6 +91,35 @@ for line in (folder / 'malfoid.txt').read_text().splitlines():
         faces.append((int(a[0]), c[0], c[2], c[1]))  # the engine sees them clockwise
 
 
+# How her face shows a mood: how far these points of it move. y is outwards on both sides; a name with L or R is on her left or right only.
+SPOTS = {
+    'frown': (5.9, 0, 72.3), 'inner': (5.85, 0.95, 72.5), 'arch': (5.3, 2.7, 72.6), 'outer': (4.4, 3.8, 71.9),  # brows
+    'lid': (5.15, 2.2, 71.6), 'under': (4.85, 2.2, 70.4), 'tail': (4.4, 3.35, 71.2), 'cheek': (5.0, 3.3, 69.2), 'wing': (5.55, 0.65, 69.05),
+    'lip': (5.8, 0, 68.05), 'peak': (5.45, 0.7, 68.1), 'corner': (5.2, 1.0, 67.62), 'low': (5.6, 0, 66.68), 'side': (5.25, 0.75, 66.73), 'gum': (5.5, 0, 67.28),
+}  # fmt: skip
+MOODS = {
+    'mad': {'frown': (0.1, 0, -0.45), 'inner': (0.15, -0.1, -0.8), 'arch': (0.05, 0, -0.2), 'outer': (0, 0, 0.4), 'lid': (0, 0, -0.26), 'under': (0, 0, 0.16), 'wing': (0, 0.1, 0.12), 'corner': (0, 0.1, -0.24), 'low': (0.05, 0, 0.08)},
+    'shocked': {'frown': (-0.1, 0, 0.6), 'inner': (-0.1, 0.1, 0.95), 'arch': (-0.1, 0, 0.72), 'outer': (0, 0, 0.25), 'lid': (0, 0, 0.42), 'under': (0, 0, -0.14), 'corner': (0.05, -0.12, -0.12), 'low': (0, 0, -0.36), 'side': (0, 0, -0.3), 'gum': (0, 0, -0.3)},
+    'smug': {'innerL': (0, 0, 0.4), 'archL': (0, 0, 0.68), 'outerL': (0, 0, 0.4), 'innerR': (0.05, 0, -0.25), 'archR': (0, 0, -0.12), 'lid': (0, 0, -0.32), 'under': (0, 0, 0.1), 'cheek': (0.12, 0, 0.2), 'cornerL': (0, 0.36, 0.38), 'cornerR': (0, 0.3, 0.28), 'peak': (0, 0.08, 0.04)},
+    'disgusted': {'frown': (0.05, 0, -0.35), 'innerL': (0.05, 0, -0.3), 'innerR': (0.1, 0, -0.65), 'archL': (0, 0, 0.3), 'archR': (0, 0, -0.3), 'lid': (0, 0, -0.32), 'under': (0, 0, 0.24), 'cheek': (0.12, 0, 0.3), 'wing': (0.05, 0.12, 0.25), 'lip': (0, 0, 0.06), 'peakL': (0, 0.05, 0.24), 'corner': (0, 0.14, -0.26)},
+}  # fmt: skip
+
+
+def moved():
+    """For every point of hers that takes part in a mood: how far it goes in each."""
+    at, go = np.array(points), {}
+    for m, spots in enumerate(MOODS.values()):
+        for spot, (dx, dy, dz) in spots.items():
+            sides = (1, -1) if spot[-1] not in 'LR' else (1,) if spot[-1] == 'L' else (-1,)
+            x, y, z = SPOTS[spot.rstrip('LR')]
+            for s in sides:
+                far = np.linalg.norm(at - (x, s * y, z), axis=1)
+                k = int(far.argmin())
+                assert far[k] < 0.5, spot
+                go.setdefault(k, np.zeros((len(MOODS), 3)))[m] = dx, s * dy, dz
+    return go
+
+
 def stand(to):
     """Her points and ties on the bones of another."""
     head = np.mean([to.pose[n][1] - GIRL.pose[n][1] for n in FACE if n.endswith('_end') and n in to.pose], 0)
@@ -238,22 +267,25 @@ def painting(i):
     return export('Texture', f'MalfoidTex{i}', picture)
 
 
-def pack(title, on, where, held, sides, mats):
-    """sides: (material, corner, corner, corner), a corner being (point, u, v); mats: (flags, picture)."""
+def pack(title, on, where, held, sides, mats, whose):
+    """sides: (material, corner, corner, corner), a corner being (point, u, v); mats: (flags, picture); whose: which point of hers it is."""
     seen, shown = {}, []
     for m, *cs in sides:
         shown.append((*(seen.setdefault(c, len(seen)) for c in cs), m))
     wedges = np.array(list(seen), dtype=[('v', '<u2'), ('u', 'u1'), ('w', 'u1')])
     pts = np.array(where)
-    heads, pairs, local = [], [], []
+    heads, pairs, local, faces_of = [], [], [], []
     for n, *_ in on.bones:
         rot, at = on.pose[n.lower()]
         mine = [(k, w) for k, t in enumerate(held) for m, w in t if m == n.lower()]
         heads.append((len(pairs) if mine else 0, len(mine), 0, 0))
         for k, w in mine:
             pairs.append((k, int(w * 65535)))
+            if whose[k] in go:
+                faces_of.append(struct.pack('<I', len(pairs) - 1) + (go[whose[k]] @ rot).astype('<f4').tobytes())
             local.append(rot.T @ (pts[k] - at))
     assert sum(len(t) for t in held) == len(pairs), title
+    expressions[title] = struct.pack('<I3fI', len(pairs), *local[0], len(faces_of)) + b''.join(faces_of)
     moves = bring('Engine', 'Animation', theirs, on.moves)
 
     def model(at):
@@ -285,10 +317,11 @@ def pack(title, on, where, held, sides, mats):
 
 
 CLOTH = 0x100  # it has two sides
+go, expressions = moved(), {}
 hers = [(CLOTH, painting(i)) for i in range(3)]
 for title, original in (('MalfoidMesh', 'skDracoMesh'), ('MalfoidSnakeMesh', 'skdracosnakeMesh')):
     on = Model(original)
-    pack(title, on, *stand(on), faces, hers)
+    pack(title, on, *stand(on), faces, hers, range(len(points)))
 
 # on the broom: his kit, her head. What is his head hangs on it alone; what is hers is painted with the head, and her neck.
 on = Model('skDracoQuidMesh')
@@ -306,7 +339,7 @@ again = {k: i for i, k in enumerate(used)}
 where, held = list(on.points) + where, on.ties + held
 sides = [(m, *((again[c[0]], c[1], c[2]) for c in cs)) for m, *cs in sides]
 total = [sum(w for _, w in held[k]) for k in used]
-pack('MalfoidQuidMesh', on, [where[k] for k in used], [[(b, w / t) for b, w in held[k]] for k, t in zip(used, total)], sides, [*kit, hers[2], hers[0]])
+pack('MalfoidQuidMesh', on, [where[k] for k in used], [[(b, w / t) for b, w in held[k]] for k, t in zip(used, total)], sides, [*kit, hers[2], hers[0]], [k - n for k in used])
 
 for s in ('Palette', 'UBits', 'VBits', 'USize', 'VSize', 'UClamp', 'VClamp', 'MipZero', 'MaxColor', 'Color'):
     name(s)
@@ -323,3 +356,4 @@ at = HEAD + len(table) + len(body)
 head = struct.pack('<IHHIIIIIII', 0x9E2A83C1, 79, 0, 1, len(names), HEAD, len(exports), at + len(came), len(imports), at)
 out.write_bytes(head + b'MalfoidMalfoid!!' + struct.pack('<III', 1, len(exports), len(names)) + table + body + came + gone)
 print(f'  {out.name}: {out.stat().st_size // 1024} KB')
+out.with_suffix('.faces').write_bytes(b''.join(expressions[t] for t in ('MalfoidMesh', 'MalfoidQuidMesh', 'MalfoidSnakeMesh')))  # src/malfoid.cpp moves her face with them

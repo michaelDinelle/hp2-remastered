@@ -4,6 +4,7 @@
 #include <functional>
 
 std::string name_of(u32 object);
+std::string name_at(u32 address); // of a variable that holds a name
 u32 fname(const char *name); // the number the engine knows a name by
 u32 class_of(u32 object);
 bool is_a(u32 object, const char *cls);
