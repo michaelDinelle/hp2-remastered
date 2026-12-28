@@ -133,6 +133,9 @@ void touch_frame() {
     if (in_menu() != was_menu || scene_on() != was_scene) { // another place: nothing stays pressed
         for (Finger &f : fingers) let_go(f), f.role = IDLE;
         if (scene_on() && !was_scene) skip_until = now + 5000;
+        if (!in_menu() && !scene_on())
+            for (Finger &f : fingers) // a thumb that waited on the stick has it at once
+                if (!held && hypotf(f.x - stick_x, f.y - stick_y) < 1.3f * stick_r) f.role = STICK, held = true, push(f);
         was_menu = in_menu(), was_scene = scene_on();
     }
 }
@@ -149,7 +152,7 @@ static void place() { // clear of notches, round corners and the home bar
     inset_left = SDL_max(s.x * k, 0.f), inset_right = SDL_max(width - (s.x + s.w) * k, 0.f);
     auto put = [&](int i, float x, float y, float rad) { b[i].x = x, b[i].y = y, b[i].r = rad * u; };
     bool broom = flying(), duel = dueling();
-    if (broom) B -= 84; // the two bars of the match are below
+    if (broom || (HP == 1 && obj(player(), "BossTarget"))) B -= 84; // the bars of the match, or of the duel, are below
     else if (SDL_min(ww, wh) > 600) B -= 46; // on a tablet thumbs rest higher than the corner
     if (duel) L += 118;
     put(B_CAST, R - 62 * u, B - 62 * u, 54);
@@ -171,6 +174,22 @@ void touch_room(float &above, float &below) {
     above = here ? b[B_MENU].y + b[B_MENU].r : 0;
     below = here ? 480 - (stick_y - stick_r * 1.1f) : 0;
 }
+void fingers_draw() {
+    struct Mark {
+        float x, y, shown;
+    };
+    static std::vector<std::pair<SDL_FingerID, Mark>> marks;
+    for (auto &m : marks) m.second.shown -= step_seconds * 5;
+    for (const Finger &f : fingers) {
+        auto i = std::find_if(marks.begin(), marks.end(), [&](auto &m) { return m.first == f.id; });
+        if (i == marks.end()) i = marks.insert(i, {f.id, {f.x, f.y, 0}});
+        i->second = {f.x, f.y, SDL_min(1.f, SDL_max(i->second.shown, 0.f) + step_seconds * 15)};
+    }
+    extern const Picture &our_picture(const char *);
+    for (auto &[id, m] : marks)
+        if (float r = 23 + 9 * (1 - m.shown); m.shown > 0)
+            for (float k : {1.f, .9f}) ui_picture(our_picture("dot.png"), m.x - r * k, m.y - r * k, 2 * r * k, 2 * r * k, (k < 1 ? 0xffffff00 : 0x20180c00) | (u32)(m.shown * (k < 1 ? 150 : 90)));
+}
 void touch_draw() {
     if (!touch) return;
     if (bool reads = HP == 1 && story_open(); reads || scene_on()) {
@@ -179,7 +198,7 @@ void touch_draw() {
         }
         return;
     }
-    if (in_menu() || (HP == 1 && tracing())) return;
+    if (in_menu() || in_class()) return;
     extern const Picture &our_picture(const char *);
     float r = stick_r * 1.09f, n = stick_r * .42f;
     ui_picture(our_picture("stick-ring.png"), stick_x - r, stick_y - r, 2 * r, 2 * r, held ? 0xffffffe0 : 0xffffff90);

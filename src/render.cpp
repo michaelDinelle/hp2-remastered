@@ -831,6 +831,13 @@ static bool wide_page(u32 frame, u32 info, float z) {
     for (int k = 0; k < 3; k++) quad(frame, to[k], 0, to[k + 1] - to[k], 480, z, ~0u, from[k] / 860, 0, (from[k + 1] - from[k]) / 860, 1);
     return true;
 }
+// The first game shows Draco's face before the bar of what is left in him: hers, if she plays him. tools/doll.py draws it.
+static bool her_face(u32 info) {
+    static int his; // the number of its name
+    if (HP != 1 || !settings.malfoid) return false;
+    if (!his && !strcasecmp(name_of(M32(info)).c_str(), "MalfoyHead")) his = M32(M32(info) + 0x20);
+    return his && (int)M32(M32(info) + 0x20) == his;
+}
 REPLACE(ren_DrawTile, (u32 o, u32 frame, u32 info, float x, float y, float xl, float yl, float u, float v, float ul, float vl, u32 span,
                        float z, Plane color, Plane fog, u32 flags) {
     if (tiles_off() || blind) return;
@@ -846,6 +853,9 @@ REPLACE(ren_DrawTile, (u32 o, u32 frame, u32 info, float x, float y, float xl, f
     }
     if (shift_x > 0 && x < 1 && xl > 639) real_x = 0, real_xl = width; // made to cover the whole width
     x = real_x, xl = real_xl;
+    const float face_x = x + 32, face_y = y + 78;
+    const bool face = her_face(info);
+    if (face) x += 97, xl -= 97, u += 97, ul -= 97; // only the bar
     u32 pal = M32(info + T_Palette);
     if (pal && M8(pal + 0x203) != 0xff && !(flags & PF_Translucent)) flags |= PF_Highlighted;
     State s;
@@ -857,6 +867,11 @@ REPLACE(ren_DrawTile, (u32 o, u32 frame, u32 info, float x, float y, float xl, f
     if (letter_pages.count(s.tex[0]) && !shift_x && !(flags & PF_Modulated)) // over the world letters need a shadow
         quad(frame, x + 1, y + 1, xl, yl, z, 0xc0000000, u * us, v * vs, ul * us, vl * vs);
     quad(frame, x, y, xl, yl, z, flags & PF_Modulated ? ~0u : rgba(color.x, color.y, color.z, 1), u * us, v * vs, ul * us, vl * vs);
+    if (!face) return;
+    extern const Picture &our_picture(const char *);
+    State t;
+    t.tex[0] = our_picture("malfoid-head.png").id, t.flags = PF_Highlighted;
+    use(t), quad(frame, face_x, face_y, 82, 82, z, ~0u, 0, 0, 1, 1);
 })
 void flat(float x, float y, float w, float h, u32 color) {
     static u32 frame = gmalloc(0x200); // one that begins at the corner

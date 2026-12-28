@@ -47,14 +47,14 @@ static void axes(float y, float p, float *f, float *r, float *u) {
 void first_view(u32 at, u32 turn) {
     static float shown[5], apart[5], height, turned, spin;
     static bool was;
-    static u32 level;
+    static int level;
     bool free = first_free();
     float dt = SDL_clamp(step_seconds, .001f, .1f);
     u32 h = player(), place = var(h, "Location");
     if (!cam() || !place || (view.on)) return;
     if (free) {
         static u32 look = gmalloc(12);
-        bool aims = aiming(), fresh = !was || level != obj(h, "XLevel");
+        bool aims = aiming(), fresh = !was || level != levels;
         if (fresh && now_ns() - hand > 300000000) yaw = (s16)M32(turn + 4) / U, pitch = SDL_clamp((s16)M32(turn) / U, -20.f, 5.f);
         aimed += (aims - aimed) * (1 - expf(-dt * 9));
         float z = F32(place + 8);
@@ -71,9 +71,9 @@ void first_view(u32 at, u32 turn) {
         M32(turn) = (s32)lroundf(pitch * U), M32(turn + 4) = (s32)lroundf(yaw * U), M32(turn + 8) = 0;
     }
     float now[5] = {F32(at), F32(at + 4), F32(at + 8), (s16)M32(turn) / U, (s16)M32(turn + 4) / U};
-    if (free != was || level != obj(h, "XLevel")) {
+    if (free != was || level != levels) {
         float way = hypotf(hypotf(now[0] - shown[0], now[1] - shown[1]), now[2] - shown[2]);
-        bool cut = level != obj(h, "XLevel") || way > 420 || (!free && flag(hud(), "bCutSceneMode"));
+        bool cut = level != levels || way > 420 || (!free && flag(hud(), "bCutSceneMode"));
         for (int i = 0; i < 5; i++) apart[i] = cut ? 0 : i < 3 ? shown[i] - now[i] : remainderf(shown[i] - now[i], 360);
     }
     for (int i = 0; i < 5; i++) {
@@ -81,7 +81,7 @@ void first_view(u32 at, u32 turn) {
         if (i < 3) F32(at + 4 * i) = shown[i];
         else M32(turn + 4 * (i - 3)) = (s32)lroundf(shown[i] * U);
     }
-    was = free, level = obj(h, "XLevel");
+    was = free, level = levels;
     if (static bool track = getenv("COS_TRACK"); track) { // for tests: how Harry and the view move, picture by picture
         u32 v = var(h, "Velocity");
         logf_("track %.2f %d harry %.2f %.2f %.2f speed %.1f %.1f %.1f facing %d move %s %.3f eye %.2f %.2f %.2f turn %.2f %.2f push %.0f %.0f\n", step_seconds * 1000, free, F32(place), F32(place + 4), F32(place + 8), F32(v), F32(v + 4), F32(v + 8),
@@ -92,11 +92,12 @@ void first_view(u32 at, u32 turn) {
 static u32 lesson;
 static float wand_x, wand_y; // where, as the lesson measures it: from the middle, 1 is the distance times .8
 bool tracing() { return lesson; }
+bool in_class() { return HP == 1 && in_state(player(), "SpellLearning"); } // from the teacher's first word to the grade
 void lesson_tick() {
     static u64 looked;
-    static u32 level;
+    static int level;
     if (HP != 1 || !player() || old_look) return void(lesson = 0);
-    if (level != obj(player(), "XLevel")) level = obj(player(), "XLevel"), lesson = 0, looked = 0;
+    if (level != levels) level = levels, lesson = 0, looked = 0;
     if (lesson && !in_state(lesson, "Draw")) lesson = 0;
     if (!lesson && now_ns() - looked > 100000000 && in_state(player(), "SpellLearning")) {
         looked = now_ns();

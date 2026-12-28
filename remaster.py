@@ -321,7 +321,7 @@ def draw(py):
         shutil.rmtree(ART, ignore_errors=True)
         shutil.copytree(ROOT / 'art', ART, ignore=shutil.ignore_patterns('malfoid*'))
         with ThreadPoolExecutor() as side:
-            doll = side.submit(run, py, ROOT / 'tools/doll.py', ROOT / 'art/malfoid', GAME, malfoid)
+            doll = side.submit(run, py, ROOT / 'tools/doll.py', ROOT / 'art/malfoid', GAME, malfoid, ART)
             skin = side.submit(run, py, ROOT / 'tools/skin.py', GAME, ART)
             run(py, ROOT / f'tools/{game.ICON}.py', GAME, ART / 'icon.png')
             doll.result(), skin.result()

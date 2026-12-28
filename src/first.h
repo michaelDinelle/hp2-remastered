@@ -7,6 +7,7 @@ void first_look(float dx, float dy); // the hand turns the view, in points of th
 void first_face(int yaw);
 bool first_free();                 // the view and the way are the player's: no scene, no broom, no duel
 bool tracing();                    // a spell lesson: the hand follows a shape
+bool in_class();                   // all of the lesson
 void trace_by(float dx, float dy);    // so far, in the picture's own units
 void trace_at(float x, float y);
 void lesson_tick();                // before every picture

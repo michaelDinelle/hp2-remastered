@@ -1199,6 +1199,7 @@ void menu_draw() {
         aim_frame(), aim_draw();
         if (touch) touch_draw();
         if (game_menu_open() || shopping()) draw_pointer(); // the game leaves it to Windows
+        if (filming()) fingers_draw();
         ui_end();
         return;
     }
@@ -1212,6 +1213,7 @@ void menu_draw() {
     else if (page == ASK) castle_ask(in);
     else castle_start(in);
     draw_pointer();
+    if (filming()) fingers_draw();
     ui_end();
 }
 void loading_picture() { loading = true; }

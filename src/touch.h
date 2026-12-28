@@ -4,6 +4,7 @@
 extern bool touch;               // this is a touch screen
 void touch_event(const SDL_Event &e);
 void touch_frame();              // every picture: where things are
+void fingers_draw();             // in films: where the fingers are
 void touch_draw();               // between ui_begin() and ui_end()
 // what fingers do, from user.cpp
 void play_key(int vk, bool on);

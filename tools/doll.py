@@ -316,9 +316,9 @@ def her_head():
     a = swing((x + 2.6 * step(80, 150, y) * np.sin((y - 84) * 0.105) - 169) / 44) * 44 - 22  # across the falling hair, and along it
     b = swing(y / 118) * 50 - 25
     fall = x >= 169
-    if FIRST:  # his strands are at the left of his painting; over her brow they are swept aside
+    if FIRST:  # his strands are at the left of his painting, as far as his ear; over her brow they are swept aside
         c, e = swing((x * 0.5 + y * 0.9) / 44) * 44 - 22, swing((x * 0.9 - y * 0.5) / 118) * 50 - 25
-        front = np.where(fall[..., None], at(27 + a, 57 + b * 1.6), at(27 + c, 57 + e * 1.6))
+        front = np.where(fall[..., None], at(20 + a * 0.68, 57 + b * 1.6), at(20 + c * 0.68, 57 + e * 1.6))
         hair = np.maximum(fall, 1 - step(95, 106, y))
         return painted(front, hair, K)
     front = at(178 + (x - 84) / 1.5, (12 + (y - 58) / 0.92).clip(12, 118))  # what is hair in it, and not skin, the blue tells
@@ -430,10 +430,48 @@ def pack(title, on, where, held, sides, mats, whose):
     print(f'  {title}: {len(pts)} points, {len(shown)} triangles, {len(on.bones)} bones')
 
 
+def small_head(im):
+    """Her head from the front, for the bar that shows how much of a fight is left in her: where the first game has Draco's."""
+    n, where = 960, np.array(points)
+    for k, g in moved().items():
+        where[k] += 0.8 * g[list(MOODS).index('smug')]
+    sides = np.array([[c[0] for c in f[1:]] for f in faces if f[0] == 2])
+    spots = np.array([[c[1:] for c in f[1:]] for f in faces if f[0] == 2], float)
+    flat = np.cross(where[sides[:, 1]] - where[sides[:, 0]], where[sides[:, 2]] - where[sides[:, 0]])
+    out = np.zeros_like(where)
+    for k in range(3):
+        np.add.at(out, sides[:, k], flat)
+    out /= np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-9)
+    skin, unit = np.array(im, float), n / 17.4  # so many dots to one of her units
+    seen, deep = np.zeros((n, n, 4)), np.full((n, n), -1e9)
+    for t, uv in zip(sides, spots):
+        x, y = n / 2 + where[t, 1] * unit, (81.5 - where[t, 2]) * unit
+        area = (x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0])
+        if abs(area) < 1e-6 or y.min() > n:
+            continue
+        j, i = np.mgrid[max(0, int(y.min())) : min(n, int(y.max()) + 2), max(0, int(x.min())) : min(n, int(x.max()) + 2)]
+        b = ((x[1] - i) * (y[2] - j) - (x[2] - i) * (y[1] - j)) / area
+        c = ((x[2] - i) * (y[0] - j) - (x[0] - i) * (y[2] - j)) / area
+        w = np.stack([b, c, 1 - b - c], -1)
+        z = w @ where[t, 0]
+        there = (w > -1e-3).all(-1) & (z > deep[j, i])
+        at = (w @ uv)[there].clip(0, 254.99)
+        u, v = at.astype(int).T
+        f, g = (at - at.astype(int)).T[..., None]
+        colour = (skin[v, u] * (1 - f) + skin[v, u + 1] * f) * (1 - g) + (skin[v + 1, u] * (1 - f) + skin[v + 1, u + 1] * f) * g
+        light = np.abs((w @ out[t])[there] @ (0.94, -0.12, 0.32)).clip(0, 1)[:, None]  # his has dark edges, too
+        seen[j[there], i[there]] = np.concatenate([colour * (0.42 + 0.72 * light**0.8), np.full((len(at), 1), 255)], 1)
+        deep[j[there], i[there]] = z[there]
+    y, x = np.mgrid[:n, :n] / n
+    seen *= ((1 - 1.9 * (np.abs(x - 0.5) - 0.22).clip(0) ** 2 - y) / 0.05).clip(0, 1)[..., None]  # her hair ends below her chin
+    return Image.fromarray(seen.reshape(n // 2, 2, n // 2, 2, 4).mean((1, 3)).round().clip(0, 255).astype(np.uint8))
+
+
 CLOTH = 0x100  # it has two sides
 go, expressions = moved(), {}
 hers = [(CLOTH, painting(i)) for i in range(3)]
 if FIRST:
+    small_head(her_head()).save(pathlib.Path(args[3]) / 'malfoid-head.png')
     stand, OUTFITS = stand_first, (('MalfoidMesh', 'skdracoMesh'),)
     for line in (folder / 'joints.txt').read_text().splitlines():
         if line[0] == 'g':
