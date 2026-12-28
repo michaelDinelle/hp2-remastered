@@ -255,11 +255,13 @@ def build_ipad(sim):
 
 # --- pictures ---
 def draw(py):
-    if newer(ART / 'done', *ROOT.glob('art/*'), ROOT / 'tools/icon.py'):
+    malfoid = GAME / 'System/Malfoid.u'
+    if newer(ART / 'done', *ROOT.rglob('art/*'), ROOT / 'tools/icon.py', ROOT / 'tools/doll.py') and malfoid.exists():
         return
     with step('Drawing the new pictures'):
         shutil.rmtree(ART, ignore_errors=True)
-        shutil.copytree(ROOT / 'art', ART)
+        shutil.copytree(ROOT / 'art', ART, ignore=shutil.ignore_patterns('malfoid*'))
+        run(py, ROOT / 'tools/doll.py', ROOT / 'art/malfoid', GAME, malfoid)
         run(py, ROOT / 'tools/icon.py', GAME, ART / 'icon.png')
         run(py, '-c', "import sys; from PIL import Image; Image.open(sys.argv[1]).save(sys.argv[2])", ART / 'icon.png', ART / 'icon.icns')
         (ART / 'done').touch()

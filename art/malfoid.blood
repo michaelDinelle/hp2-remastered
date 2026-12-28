@@ -1,6 +1,6 @@
 /// Malfoid. A student for the 2002 game, built to its rules: one welded skin, a mirrored body, three paintings of 256 points.
-/// `malfoid bake OUT FROM` writes the model and its paintings. FROM/2.rgba is the painting of Draco's head, taken from the
-/// player's own copy of the game: her hair is painted with his. Built with Bloodshot 0.1.0 (Blood 0.0.23).
+/// `malfoid bake OUT` writes the model and its paintings; `doll.py --keep OUT art/malfoid` keeps them here, so that nobody needs
+/// Bloodshot to build the game. Built with Bloodshot 0.1.0 (Blood 0.0.23).
 namespace bloodshot.malfoid
 
 priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
@@ -145,8 +145,8 @@ priv fn robe(mut d: Doll) {
 
     // skirt, from under the jumper
     let p2 = d.pt(-0.8, 6.3, 40.2, "Pelvis"); let p3 = d.pt(-5.4, 3.0, 40.0, "Pelvis"); let p5 = d.pt(-6.0, 0.0, 40.0, "Pelvis")
-    let both = "@ Thigh:.5|^ Thigh:.5"; let one = "@ Thigh:.5|@ Calf:.5"
-    let q0 = d.pt(5.1, 0.0, 22.4, both); let q1 = d.pt(4.7, 4.4, 22.6, "@ Thigh:.42|@ Calf:.42|^ Thigh:.16"); let q2 = d.pt(-1.0, 8.4, 22.8, one); let q3 = d.pt(-6.6, 4.6, 22.6, one); let q5 = d.pt(-7.2, 0.0, 22.3, both)
+    let both = "@ Thigh:.5|^ Thigh:.5"; let one = "@ Thigh"
+    let q0 = d.pt(5.1, 0.0, 22.4, both); let q1 = d.pt(4.7, 4.4, 22.6, "@ Thigh:.75|^ Thigh:.25"); let q2 = d.pt(-1.0, 8.4, 22.8, one); let q3 = d.pt(-6.6, 4.6, 22.6, one); let q5 = d.pt(-7.2, 0.0, 22.3, both)
     let us: Vec<f32> = [130.0, 158.0, 190.0, 222.0, 254.0]
     d.strip(BODY, v(-1.0, 0.0, 32.0), [g0, g1, p2, p3, p5], [q0, q1, q2, q3, q5], [130.0, 156.0, 188.0, 222.0, 254.0], us, same(140.0, 5), same(226.0, 5), 0.0)
 }
@@ -574,7 +574,7 @@ priv fn tint(t: f32) -> bloodshot.V3 { if t < 0.3 { mix(rgb(158.0, 110.0, 48.0),
 /// To and fro between 0 and 1.
 priv fn swing(x: f32) -> f32 { let t = x - 2.0 * std.f32.floor(x / 2.0); if t > 1.0 { 2.0 - t } else { t } }
 
-priv fn paint_head(his: bloodshot.Color2D) -> Vec<u8> {
+priv fn paint_face() -> Vec<u8> {
     let s = Art.new(skin())
     // --- face: rested, rosy, and quite sure of itself ---
     s.dab(MID, 170.0, 70.0, 64.0, 0.0, 1.0, rgb(255.0, 220.0, 200.0), 0.9)
@@ -617,15 +617,13 @@ priv fn paint_head(his: bloodshot.Color2D) -> Vec<u8> {
     }
     s.soften(0.0, 100.0, 168.0, 256.0, 0.4)
     s.grain(0.0, 100.0, 168.0, 256.0, 40u32, 0.05, 3u32)
-    // --- hair in front: the painting of Draco's, laid over her brow. What is hair and what is skin in it, the blue tells ---
-    for y in low(36.0 * K)..high(142.0 * K) {
-        for x in 0..high(169.0 * K) {
-            let px = (x.to_f32() + 0.5) / K; let py = (y.to_f32() + 0.5) / K
-            let q = his.sample((178.0 + (px - MID) / 1.5) / 256.0, std.f32.clamp(12.0 + (py - 58.0) / 0.92, 12.0, 118.0) / 256.0, .Clamp, .Bicubic)
-            let hairy = 1.0 - step(0.5, 0.62, q.b / std.f32.max(q.r, 0.01)); let above = 1.0 - step(96.0, 108.0, py)
-            s.put(y * 1024 + x, v(q.r, q.g, q.b), std.f32.max(hairy * (1.0 - step(126.0, 138.0, py)), above))
-        }
-    }
+    s.done()
+}
+
+/// Our strokes in her hair, on nothing but one colour. Under them lies Draco's hair, which is not ours to give away: baked once
+/// on black and once on white, the two tell how much of it shows through. tools/doll.py lays all of it together.
+priv fn paint_hair(ground: bloodshot.V3) -> Vec<u8> {
+    let s = Art.new(ground)
     s.line([v(-6.0, 134.0, 12.0), v(50.0, 128.0, 12.0), v(108.0, 120.0, 10.0), v(174.0, 134.0, 12.0)], 1.0, rgb(200.0, 146.0, 92.0), 0.7)   // its shade on the skin
     // the sweep goes on down to the brows, strand by strand, away from the parting
     for i in 0..84 {
@@ -644,15 +642,8 @@ priv fn paint_head(his: bloodshot.Color2D) -> Vec<u8> {
     s.rect(29.0, 0.0, 61.0, 24.0, rgb(150.0, 70.0, 64.0), 1.0); s.dab(44.0, 12.4, 12.0, 4.4, 0.0, 0.9, rgb(52.0, 18.0, 18.0), 1.0)
     s.dab(44.0, 10.4, 7.0, 1.3, 0.0, 0.9, rgb(188.0, 178.0, 168.0), 0.8)
 
-    // --- hair that falls: his strands again, turned to hang, and waving a little ---
-    for y in 0..1024 {
-        for x in low(169.0 * K)..1024 {
-            let px = (x.to_f32() + 0.5) / K; let py = (y.to_f32() + 0.5) / K
-            let a = swing((ripple(px, py) - 169.0) / 44.0) * 44.0 - 22.0; let b = swing(py / 118.0) * 50.0 - 25.0   // across and along
-            let q = his.sample((42.0 + a * 0.62 - b * 0.78) / 256.0, (74.0 + a * 0.78 + b * 0.62) / 256.0, .Clamp, .Bicubic)
-            s.put(y * 1024 + x, v(q.r, q.g, q.b), 1.0)
-        }
-    }
+    // --- hair that falls ---
+    for y in 0..1024 { for x in low(169.0 * K)..1024 { s.put(y * 1024 + x, ground, 1.0) } }
     for i in 0..170 {
         let x = 167.0 + 92.0 * luck(i, 31); let y = -30.0 + 230.0 * luck(i, 32); let l = 50.0 + 90.0 * luck(i, 33); let w = 0.35 + 0.8 * luck(i, 34)
         s.line(tress(x, y, y + l, w, i), 0.9, tint(luck(i, 37)), 0.22 + 0.3 * luck(i, 39))
@@ -663,20 +654,21 @@ priv fn paint_head(his: bloodshot.Color2D) -> Vec<u8> {
 
 // --- out into the game, or onto a turntable ---
 
-priv fn bake(dir: str, from: str) needs { std.sys.Fs } fails { std.sys.IoError, bloodshot.Error } {
-    let his = bloodshot.Color2D.from_linear_rgba8(256u32, 256u32, std.sys.Fs.read("$from/2.rgba")?)?
+priv fn bake(dir: str) needs { std.sys.Fs } fails { std.sys.IoError, bloodshot.Error } {
     let d = girl(); let o = std.bytes.Bytes.new()
     for p in d.pts { o.push_str("p ${p.at.x} ${p.at.y} ${p.at.z} ${p.tie}\n") }
     for t in d.tris { o.push_str("t ${t.mat} ${t.a} ${t.b} ${t.c} ${t.ua.u} ${t.ua.v} ${t.ub.u} ${t.ub.v} ${t.uc.u} ${t.uc.v}\n") }
     std.sys.Fs.write("$dir/malfoid.txt", std.bytes.Bytes.into_vec(move o))?
     std.sys.Fs.write("$dir/0.rgba", paint_body())?
     std.sys.Fs.write("$dir/1.rgba", paint_robe())?
-    std.sys.Fs.write("$dir/2.rgba", paint_head(his))?
+    std.sys.Fs.write("$dir/face.rgba", paint_face())?
+    std.sys.Fs.write("$dir/black.rgba", paint_hair(v(0.0, 0.0, 0.0)))?
+    std.sys.Fs.write("$dir/white.rgba", paint_hair(v(1.0, 1.0, 1.0)))?
 }
 
 pub fn main() -> u8 {
     provide { std.sys.Host } {
         let args = std.os.args()
-        try { bake(args[1], args[2])?; 0u8 } catch { _ => { std.sys.Stdio.eprintln("malfoid bake OUT FOLDER_WITH_HIS_PAINTINGS"); 1u8 } }
+        try { bake(args[1])?; 0u8 } catch { _ => { std.sys.Stdio.eprintln("malfoid bake OUT"); 1u8 } }
     }
 }

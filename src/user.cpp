@@ -360,6 +360,19 @@ static void script() {
             sscanf(a, "%63s %63s", who, what);
             each_object([&](u32 o) { if (is_a(o, who) && obj(o, "XLevel") == obj(player(), "XLevel")) run(o, "GotoState", {{"NewState", fname("None")}}), run(o, "LoopAnim", {{"Sequence", fname(what)}, {"Rate", 0x3f800000}}); });
         }
+        else if (!strcmp(c, "hush")) each_object([&](u32 o) { // whatever scene is running ends, and none begins by itself
+            if (!is_a(o, "CutScene") || obj(o, "XLevel") != obj(player(), "XLevel")) return;
+            if (flag(o, "bPlaying")) run(o, "ForceFinish");
+            M32(var(o, "nPlayedCount")) = 1, set_flag(o, "bPlayOnce", true);
+        });
+        else if (!strcmp(c, "scene")) each_object([&](u32 o) { // scene 00309QuidditchSlyInter: that one begins
+            if (is_a(o, "CutScene") && obj(o, "XLevel") == obj(player(), "XLevel") && !strcasecmp(text(o, "FileName").c_str(), a)) M32(var(o, "nPlayedCount")) = 0, run(o, "Play");
+        });
+        else if (!strcmp(c, "state")) { // state Director GameCutScene: what every one of that class does now
+            char who[64] = {}, what[64] = {};
+            sscanf(a, "%63s %63s", who, what);
+            each_object([&](u32 o) { if (is_a(o, who) && obj(o, "XLevel") == obj(player(), "XLevel")) run(o, "GotoState", {{"NewState", fname(what)}}); });
+        }
         else if (!strcmp(c, "take")) take(a);
         else if (!strcmp(c, "cut")) take(nullptr);
         else if (!strcmp(c, "pad")) pad_button(atoi(a), strchr(a, ' ') && atoi(strchr(a, ' '))); // a controller's button and 1 or 0

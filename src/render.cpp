@@ -21,6 +21,7 @@ float inset_left, inset_right, nudge_y; // what a notch or round corners take, i
 extern bool grow;
 bool tiles_off();
 void menu_tick();
+void malfoid_tick();
 void wide_frame();
 struct Plane {
     float x, y, z, w;
@@ -621,6 +622,7 @@ REPLACE(ren_Unlock, (u32 o, u32 last) {
     if (!last) return flush();
     finish();
     menu_tick();
+    malfoid_tick();
     if (hidden) {
         ui_onto(canvas, 0, 0, canvas_w, canvas_h);
         menu_draw();

@@ -20,7 +20,9 @@ void saved(const std::string &file);    // the game has just written a saved gam
 void remember_picture();                // a small copy of what is on the screen, for the next saved game
 struct Settings {
     float lens = 1, bright = .5f, music = .7f, sound = .8f, speed = .5f;
-    bool full = false, invert = false, center = true, quaff = true, subtitles = true, sync = true, old_look = false, shake = true;
+    bool full = false, invert = false, center = true, quaff = true, subtitles = true, sync = true, old_look = false, shake = true, malfoid = false;
     int difficulty = 1;
 };
 extern Settings settings;
+void malfoid_tick();                        // who plays Malfoy: puts the setting into effect
+void malfoid_stage(bool on, bool titled); // shows him or her, turning, before the camera

@@ -88,7 +88,7 @@ static std::vector<Field> fields() {
     Settings &s = settings;
     return {{"lens", &s.lens}, {"brightness", &s.bright}, {"music", &s.music}, {"sounds", &s.sound}, {"mouse speed", &s.speed},
             {"full screen", 0, &s.full}, {"invert", 0, &s.invert}, {"center camera", 0, &s.center}, {"drink potions", 0, &s.quaff},
-            {"subtitles", 0, &s.subtitles}, {"screen sync", 0, &s.sync}, {"original look", 0, &s.old_look}, {"shake", 0, &s.shake},
+            {"subtitles", 0, &s.subtitles}, {"screen sync", 0, &s.sync}, {"original look", 0, &s.old_look}, {"shake", 0, &s.shake}, {"malfoid", 0, &s.malfoid},
             {"difficulty", 0, 0, &s.difficulty}};
 }
 static void save_settings() {
@@ -361,7 +361,7 @@ static Row choice(const char *label, bool &v, const char *help, const char *on =
     return r;
 }
 // What a setting does, played in the card's window: drawn below, with the rest.
-static void show_world(), show_shake(), show_window(), show_torn(), show_music(), show_sounds(), show_words(), show_speed(), show_tilt(), show_level(), show_keys(), show_spell(), show_potion();
+static void show_world(), show_shake(), show_window(), show_torn(), show_music(), show_sounds(), show_words(), show_speed(), show_tilt(), show_level(), show_keys(), show_spell(), show_potion(), show_malfoy();
 static void build() {
     rows.clear();
     auto add = [](const char *l, std::function<void()> f, const char *help = "") { rows.push_back({l, "", help, f}); };
@@ -437,6 +437,8 @@ static void build() {
             r.act = [] { settings.difficulty = (settings.difficulty + 1) % 3, apply(); };
             put(r, show_spell);
             put(choice("Automatic potions", s.quaff, "Harry takes a Wiggenweld Potion by himself, if he has one, before it is too late."), show_potion);
+            section = "The cast";
+            put(choice("Malfoy", s.malfoid, "Who makes Harry's year miserable: Draco, as in 2002, or Malfoid. The same lines, the same moves, better hair.", "Malfoid", "Draco"), show_malfoy);
         }
     }
     hot = SDL_clamp(hot, 0, (int)rows.size() - 1);
@@ -836,6 +838,7 @@ static void show_potion() { // the last hit, with one potion left
     float gone = saved_ ? 1 - smooth(1.9f, 2.4f, t) : 1;
     ui_picture(picture("HP2_Menu.Icons.HP2WiggenwellPotion"), x + 70 - 14 * (1 - gone), y + 22, 58, 58, 0xffffff00 | (u32)(gone * 255));
 }
+static void show_malfoy() { show_world(); } // the figure is in it: malfoid.cpp
 static void draw_card(float in) {
     Box c = card_box();
     ui_frame(c.x, c.y, c.w, c.h, .97f * in);
@@ -962,6 +965,7 @@ void menu_tick() { // before every picture
         set_flag(h, "bHidden", true);
         if (!playing) playing = true, run(h, "StopAllMusic", {}), run(h, "PlayMusic", {{"Song", 0, "sm_dia_Ambient02_01"}, {"FadeInTime", 0x3f000000}});
     }
+    malfoid_stage(page == OPTIONS && !above && hot < (int)rows.size() && rows[hot].label == "Malfoy", titled);
     hide_flat = titled || page == OPTIONS; // in the options you see the world change behind them
     if (u32 p = obj(book(), "curPage"); p && page == NONE && is_a(p, "FEInGamePage"))
         if (u32 w = obj(p, "ConfirmQuit")) M32(var(p, "ConfirmQuit")) = 0, run(w, "Close", {{"bByParent", 0}}), open_leave();
