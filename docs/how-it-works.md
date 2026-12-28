@@ -14,7 +14,7 @@ The game believes it has 4 GB of memory of its own, at a fixed distance in ours,
 | `src/throw.cpp` | C++ exceptions, as Microsoft laid them out |
 | `src/render.cpp` | The graphics driver, in OpenGL 4.1 or ES 3. All light pictures lie on one sheet, so that walls of one kind are drawn together |
 | `src/sound.cpp` | OpenAL and Ogg Vorbis |
-| `src/launcher.cpp` | What `Game.exe` did: memory, settings, start, main loop |
+| `src/launcher.cpp` | What `Game.exe` did: memory, settings, start, main loop; and the files in which levels remember what you did there |
 
 ## The remaster
 
@@ -23,7 +23,9 @@ The game's rules are written in UnrealScript, and those scripts still run as the
 | | |
 |---|---|
 | `src/wide.cpp` | The lens, scenes without borders, what was glued to 640 points, the camera's body |
+| `src/aim.cpp` | Finds what a spell is meant for: one tap instead of steering a cursor |
 | `src/letters.mm` | The game's fonts, drawn again |
+| `tools/skin.py` | The stone, the serpent and the golden frames of the menus, made from your copy |
 | `src/menu.cpp`, `ui.cpp` | Start menu, options, saved games, subtitles, the pointer; the butterfly beside the start menu is ours, all other art is the game's |
 | `src/touch.cpp` | Fingers |
 | `src/malfoid.cpp` | Someone else plays Malfoy. The insides of two models change places in memory, so that scripts and saved games notice nothing. Her face follows the mood each line is marked with |

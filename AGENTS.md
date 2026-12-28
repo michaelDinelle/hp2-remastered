@@ -22,6 +22,6 @@ Read [docs/how-it-works.md](docs/how-it-works.md), then the file it names.
 - `./remaster --program` builds only `build/mac/chamber`; `./run.sh SECONDS MAP.unr` runs it unseen and silent.
 - `python3 tools/uc.py build/game/System build/uc Core Engine UWindow HGame` writes out the game's scripts, to read. Most answers are there.
 - `COS_SCRIPT=file` gives a run its input: `milliseconds command`, all of them in `script()` in `src/user.cpp`. `chapter GSTATE070 Grounds_hub.unr` goes to a place *as the story does*; opening a map by itself shows the end of the story, with Harry in disguise.
-- `tests/levels.py` opens all levels, `tests/story.py` plays roughly through every chapter. At most two games at a time, never with a window or sound.
+- `tests/levels.py` opens all levels, `tests/story.py` plays roughly through every chapter, `tests/saves.py` saves and continues. At most two games at a time, never with a window or sound.
 - The player's saved games lie in `~/Library/Application Support/Chamber of Secrets`. Test with `COS_HOME` elsewhere.
 - A hook on a script function must call `go()`, or the script never moves on.
