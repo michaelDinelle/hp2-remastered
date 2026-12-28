@@ -338,6 +338,7 @@ static void script() {
             sscanf(a, "%63s %63s %d", group, item, &x);
             run(obj(player(), "managerStatus"), "IncrementCount", {{"classGroup", find_object("Class", group)}, {"classItem", find_object("Class", item)}, {"nNum", (u32)x}});
         }
+        else if (!strcmp(c, "pick")) { extern float pick[2]; if (sscanf(a, "%f %f", pick, pick + 1) < 2) pick[0] = -1; }
         else if (!strcmp(c, "cam")) view.on = sscanf(a, "%f %f %f %d %d %f", &view.at[0], &view.at[1], &view.at[2], &view.turn[0], &view.turn[1], &view.angle) > 2;
         else if (!strcmp(c, "where")) {
             u32 p = var(player(), "Location"), r = var(player(), "Rotation");

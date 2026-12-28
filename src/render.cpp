@@ -12,7 +12,7 @@
 #include <unordered_set>
 
 enum { // how a surface is drawn: Unreal's PolyFlags
-    PF_Invisible = 1, PF_Masked = 2, PF_Translucent = 4, PF_Modulated = 0x40, PF_NoSmooth = 0x800,
+    PF_Invisible = 1, PF_Masked = 2, PF_Translucent = 4, PF_Modulated = 0x40, PF_TwoSided = 0x100, PF_NoSmooth = 0x800,
     PF_Shade = 0x800000, PF_Highlighted = 0x10000000, PF_Fog = 0x40000000, PF_Occlude = 0x80000000u, PF_Melts = 0x02000000 /* ours */
 };
 extern int shift_x;
@@ -22,6 +22,7 @@ extern bool grow;
 bool tiles_off();
 void menu_tick();
 void malfoid_tick();
+static void line_models();
 void wide_frame();
 struct Plane {
     float x, y, z, w;
@@ -624,6 +625,7 @@ REPLACE(ren_Unlock, (u32 o, u32 last) {
     finish();
     menu_tick();
     malfoid_tick();
+    line_models();
     if (hidden) {
         ui_onto(canvas, 0, 0, canvas_w, canvas_h);
         menu_draw();
@@ -681,10 +683,30 @@ REPLACE(ren_ClearZ, (u32, u32 frame) {
     glDepthMask(GL_TRUE);
     glClear(GL_DEPTH_BUFFER_BIT);
 })
+float pick[2] = {-1, -1}; // for tests: which picture is on the wall at this point of a picture 853 x 480
+static void tell_wall(u32 frame, u32 tex, u32 facet, u32 flags) {
+    for (u32 poly = M32(facet + 0x64); poly; poly = M32(poly)) {
+        u32 n = M32(poly + 0xc);
+        bool in = false;
+        float px = pick[0] / 853 * width, py = pick[1] / 480 * height;
+        for (u32 i = 0, j = n - 1; i < n; j = i++) {
+            u32 a = M32(poly + 0x10 + 4 * i), b = M32(poly + 0x10 + 4 * j);
+            float ax = F32(a + 0x10), ay = F32(a + 0x14), bx = F32(b + 0x10), by = F32(b + 0x14);
+            if ((ay > py) != (by > py) && px < (bx - ax) * (py - ay) / (by - ay) + ax) in = !in;
+        }
+        if (!in) continue;
+        u32 o = M32(tex), mip = M32(tex + T_Mips);
+        const f32a *m = &F32(facet);
+        logf_("wall: %s %s flags %x format %d mips %d first %dx%d size %dx%d scale %g %g pan %g %g; u %g %g %g v %g %g %g\n", o ? name_of(M32(o + 0x18)).c_str() : "", o ? name_of(o).c_str() : "?", flags,
+              M8(tex + T_Format), M32(tex + T_NumMips), mip ? M32(mip + 4) : 0, mip ? M32(mip + 8) : 0, M32(tex + T_USize), M32(tex + T_VSize), F32(tex + T_UScale), F32(tex + T_VScale), F32(tex + T_Pan), F32(tex + T_Pan + 4), m[3], m[4], m[5], m[6], m[7], m[8]);
+    }
+}
 static void complex_surface(u32 frame, u32 surface, u32 facet, u32 flags, u32 alpha) {
     u32 tex = M32(surface + 0xc), light = M32(surface + 0x10), macro = M32(surface + 0x14), fog = M32(surface + 0x1c);
     if (!tex || blind) return;
+    if (pick[0] >= 0) tell_wall(frame, tex, facet, flags);
     State s;
+    if (!old_look) flags &= ~PF_NoSmooth; // on a wall it only means that its points may show: it is no icon, and it repeats
     s.flags = flags & ~PF_Melts;
     bool fades = melt && flags & PF_Masked && !(flags & (PF_Translucent | PF_Highlighted | PF_Modulated)); // ivy, nets and leaves; never a wall
     float lx, ly, lw, lh, fx, fy, fw, fh;
@@ -729,6 +751,7 @@ REPLACE(ren_DrawComplexSurface, (u32, u32 frame, u32 surface, u32 facet, u32 fla
 REPLACE(ren_DrawComplexSurface_2001, (u32, u32 frame, u32 surface, u32 facet) { complex_surface(frame, surface, facet, M32(surface), 255); }) // the older engine keeps the flags in the surface
 REPLACE(ren_DrawTriangles, (u32 o, u32 frame, u32 info, u32 pts, s32 n, u32 idx, s32 count, u32 flags, u32 span) {
     if (blind) return;
+    if (!old_look) flags &= ~PF_NoSmooth;
     State s;
     float us = over(info, T_USize, T_UScale), vs = over(info, T_VSize, T_VScale), rp = F32(frame + F_RProjZ);
     bool near = false;
@@ -755,6 +778,24 @@ REPLACE(ren_DrawTriangles, (u32 o, u32 frame, u32 info, u32 pts, s32 n, u32 idx,
     else
         for (int i = 2; i < n; i++) batch.insert(batch.end(), {v[0], v[i - 1], v[i]});
 })
+// Many models are open somewhere, at the collar of a suit of armour for one, and there one looked through them at the wall.
+// Now they have an inside, too.
+static void line_models() {
+    static u32 level;
+    u32 here = player() ? obj(player(), "XLevel") : 0;
+    if (!here || here == level) return;
+    level = here;
+    static bool off = getenv("COS_HOLLOW");
+    if (off) return;
+    each_object([](u32 o) {
+        static std::unordered_map<u32, bool> models;
+        auto [c, fresh] = models.try_emplace(class_of(o), false);
+        if (fresh) c->second = is_a(o, "LodMesh");
+        if (!c->second) return;
+        for (u32 at = M32(o + 0x168), end = at + 8 * M32(o + 0x16c); at < end; at += 8) // its materials: flags and picture
+            if (!(M32(at) & (PF_Translucent | PF_Modulated | PF_Highlighted | PF_Invisible))) M32(at) |= PF_TwoSided;
+    });
+}
 static void quad(u32 frame, float x, float y, float w, float h, float z, u32 c, float u = 0, float v = 0, float ul = 0, float vl = 0) {
     Vertex q[4];
     for (int i = 0; i < 4; i++) {

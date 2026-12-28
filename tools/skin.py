@@ -5,38 +5,15 @@ import pathlib
 import sys
 
 import numpy as np
-from PIL import Image, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter
 
 sys.path.append(str(pathlib.Path(__file__).resolve().parent.parent))
 import game as this
-from uc import Package, Reader, properties
+import uc
 
 game, out = map(pathlib.Path, sys.argv[1:3])
 LOOK = this.SKIN
 out.mkdir(parents=True, exist_ok=True)
-
-
-def pictures(file):
-    file = next(f for f in game.glob('*/*') if f.name.lower() == file.lower())
-    p, found = Package(file), {}
-    places = {p.obj(i + 1, True): i for i in range(len(p.exports))}
-    for name, i in places.items():
-        e = p.exports[i]
-        if p.kind(e) != 'Texture' or not e[5]:
-            continue
-
-        def read(e=e):
-            r = Reader(p.d, e[6])
-            q = dict(properties(p, r))
-            r.idx(), r.raw('I')
-            size = r.idx()
-            px = np.frombuffer(p.d, np.uint8, size, r.at).reshape(int(q['VSize']), int(q['USize']))
-            r = Reader(p.d, p.exports[places[q['Palette']]][6])
-            properties(p, r)
-            pal = np.frombuffer(p.d, np.uint8, r.idx() * 4, r.at).reshape(-1, 4)[:, :3]
-            return pal[px].astype(float), px != 0  # color 0 is a hole
-        found[name.lower().split('.')[-1]] = read
-    return found
 
 
 def page(t, name):  # six pieces of 256
@@ -72,7 +49,7 @@ rng = np.random.default_rng(1)
 
 
 def first_pages():
-    menu = pictures('HPMenu.u')
+    menu = uc.pictures(game, 'HPMenu.u')
 
     # --- its own pages, as wide as the screen: what they show stays in the middle, their edges go out to the sides ---
     yy, xx = np.mgrid[0:480, 0:640]
@@ -121,14 +98,14 @@ def first_pages():
 
 def first_title():
     # --- the title: golden letters from the logo it has on black, and the second line from its British title ---
-    logo = pictures('HP_Logo.utx')
+    logo = uc.pictures(game, 'HP_Logo.utx')
     big = np.zeros((512, 512, 3))
     for n, (oy, ox) in (('hplogo01', (0, 0)), ('hplogo02', (0, 256))):
         c, _ = logo[n]()
         big[oy:oy + 256, ox:ox + 256] = c
     top = big[96:256]
     top[:, 252:256] = top[:, 248:252]  # a seam between the pieces
-    art = pictures('MenuArt.utx')
+    art = uc.pictures(game, 'MenuArt.utx')
     line = np.concatenate([art['logo1']()[0], art['logo2']()[0]], 1)[:112]
     gold = np.clip((np.minimum(line[..., 0], line[..., 1] * 1.35) - line[..., 2] * 1.02 - 8) / 30, 0, 1)
     keep = np.zeros_like(gold, bool)  # above it hang the feet of the great letters
@@ -158,7 +135,7 @@ def first_title():
 
 # --- the title of the second game lies on black already ---
 def second_title():
-    art = pictures('HP_Titles.utx')
+    art = uc.pictures(game, 'HP_Titles.utx')
     c = np.concatenate([art['coslogo1']()[0], art['coslogo2']()[0]], 1)
     a = np.clip((c.max(2) - 26) / 50, 0, 1)
     h, w = a.shape
@@ -169,29 +146,33 @@ def second_title():
     save('title.png', c * (a / np.maximum(np.maximum(a, dark), 1e-3))[..., None], np.maximum(a, dark))
 
 
-first_pages() if LOOK['pages'] else None
+def pointer():
+    """The first game's arrow, 32 points wide in the original, in the same form and colours for today's screens."""
+    k = 32  # one line of the original's 480; then made four times smaller, for smooth edges
+    form = [(1, 1), (1, 15.2), (4.5, 12.3), (7.3, 18.6), (10.2, 17.3), (7.4, 11.2), (11.8, 10.9)]
+    i = Image.new('RGBA', (16 * k, 24 * k))
+    d = ImageDraw.Draw(i)
+    at = lambda points: [(x * k, y * k) for x, y in points]
+    line = lambda width, c: d.line(at([*form, form[0], form[1]]), c, round(width * k), 'curve')
+    line(1.7, (14, 18, 14, 255)), d.polygon(at(form), (246, 250, 244, 255))
+    d.polygon(at([(1.6, 2.4), form[6], (7.0, 10.6), form[4], (9.0, 17.3), (5.2, 10.2)]), (196, 226, 196, 255))  # its side in the shade
+    line(.55, (14, 18, 14, 255))
+    i.resize((128, 192), Image.LANCZOS).save(out / 'pointer.png')
+
+
+if LOOK['pages']:
+    first_pages(), pointer()
 first_title() if LOOK['pages'] else second_title()
 
 
 # --- the wall our pages hang on: Hogwarts' own stone by night, with its crest cut into it ---
-def find(name):  # wherever it is
-    for f in sorted(game.glob('Textures/*')):
-        try:
-            t = pictures(f.name)
-        except Exception:
-            continue
-        if name.lower() in t:
-            return t[name.lower()]()
-    raise SystemExit(f'no picture {name}')
-
-
 W2, H2 = 1720, 960
-stone, _ = find(LOOK['stone'])
+stone, _ = uc.find(game, LOOK['stone'])
 stone = bigger(stone, 640, 640)
 stone *= 170 / stone.mean()
 wall = np.tile(stone, (2, 3, 1))[:H2, :W2]
 high = wall.mean(2)
-crest, _ = find(LOOK['crest'])
+crest, _ = uc.find(game, LOOK['crest'])
 red = (crest[..., 0] > 200) & (crest[..., 1] < 40) & (crest[..., 2] < 40)
 form = np.where(red, 0, crest @ [.4, .45, .15])
 if LOOK['cut']:  # only the middle of it; what is outside goes over into the wall
@@ -223,7 +204,7 @@ o += rng.normal(size=(H2, W2, 1)) * 1.6
 save('wall.png', o * LOOK['night'], np.ones((H2, W2)))
 
 # --- a golden frame, as the portraits in its corridors have ---
-c, _ = find(LOOK['frame'])
+c, _ = uc.find(game, LOOK['frame'])
 c = c[LOOK['rim']:len(c) - LOOK['rim'], LOOK['rim']:len(c) - LOOK['rim']]
 h, w = c.shape[:2]
 yy, xx = np.mgrid[0:h, 0:w]

@@ -54,7 +54,7 @@ def play(k, part):
     except subprocess.TimeoutExpired as e:
         text, code = (e.stderr or b'').decode('utf-8', 'replace'), 'too slow'
     (out / f'{k}.log').write_text(text)
-    bad = next((x for x in text.splitlines() if x.startswith(('FATAL', 'crash:', 'unknown'))), '')
+    bad = next((x for x in text.splitlines() if x.startswith(('FATAL', 'crash:', 'unknown', '| Property  of Class'))), '')
     return code, bad, text.count('LoadMap'), part
 
 

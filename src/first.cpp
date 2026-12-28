@@ -13,6 +13,7 @@ static const float U = 65536 / 360.f; // the engine's units in a degree
 static float yaw, pitch = -9;         // of our view, in degrees
 static float back = 168;              // how far behind Harry it is now
 static float aimed;                   // 0 walking, 1 over the shoulder
+static bool going;                    // Harry is told to walk
 static u64 hand;                      // when the player last turned the view
 static u32 hud() { return obj(player(), "myHUD"); }
 static u32 cam() { return obj(player(), "Cam"); }
@@ -81,6 +82,11 @@ void first_view(u32 at, u32 turn) {
         else M32(turn + 4 * (i - 3)) = (s32)lroundf(shown[i] * U);
     }
     was = free, level = obj(h, "XLevel");
+    if (static bool track = getenv("COS_TRACK"); track) { // for tests: how Harry and the view move, picture by picture
+        u32 v = var(h, "Velocity");
+        logf_("track %.2f %d harry %.2f %.2f %.2f speed %.1f %.1f %.1f facing %d move %s %.3f eye %.2f %.2f %.2f turn %.2f %.2f push %.0f %.0f\n", step_seconds * 1000, free, F32(place), F32(place + 4), F32(place + 8), F32(v), F32(v + 4), F32(v + 8),
+              (s16)M32(var(h, "Rotation") + 4), name_at(var(h, "AnimSequence")).c_str(), real(h, "AnimFrame"), shown[0], shown[1], shown[2], shown[3], shown[4], real(h, "aForward"), hypotf(F32(var(h, "Acceleration")), F32(var(h, "Acceleration") + 4)));
+    }
 }
 // A spell lesson moved the wand by the speed of a mouse of 2001. Here it goes exactly as far as the hand, or the finger, does.
 static u32 lesson;
@@ -177,17 +183,43 @@ void init_first() {
         extern bool grow;
         grow = true, k.go(), grow = false;
     });
+    // He turned like the hand of a clock, always at the same speed, and stopped dead. Now he swings round and comes to rest.
+    hook("UpdateRotation", "Harry", [](Call &k) {
+        static float at, spin; // degrees, and degrees a second
+        static u64 last;
+        u32 want = var(k.self, "ScreenRelativeMovementYaw"), is = var(k.self, "ViewRotation") + 4;
+        if (!first_free() || !flag(k.self, "bScreenRelativeMovement") || !in_state(k.self, "PlayerWalking") || M8(var(k.self, "Physics")) == 2) return k.go(); // 2: in the air
+        const float w = 18;
+        float dt = SDL_clamp(step_seconds, .001f, .05f), old = (s16)M32(is) / U;
+        if (now_ns() - last > 150000000 || fabsf(remainderf(at - old, 360)) > .1f) at = old, spin = 0;
+        last = now_ns();
+        s32 was = M32(want);
+        float x = going ? remainderf(at - (s16)was / U, 360) : -spin / w, e = expf(-w * dt), t = (spin + w * x) * dt, to = (x + t) * e - x;
+        spin = SDL_clamp((spin - w * t) * e, -800.f, 800.f), at = remainderf(at + SDL_clamp(to, -800 * dt, 800 * dt), 360);
+        M32(is) = M32(want) = (s32)lroundf(at * U) & 65535;
+        k.go();
+        M32(want) = was;
+    });
+    // Until he had come round he ran sideways or backwards for a moment, and lost half his speed: he always runs ahead.
+    for (const char *f : {"PlayRunning", "TweenToRunning"})
+        hook(f, "Harry", [](Call &k) {
+            u32 a = var(k.self, "Acceleration");
+            float is[3], y = (s16)M32(var(k.self, "Rotation") + 4) * (float)M_PI / 32768;
+            memcpy(is, &F32(a), 12);
+            if (first_free()) F32(a) = cosf(y), F32(a + 4) = sinf(y), F32(a + 8) = 0;
+            k.go();
+            memcpy(&F32(a), is, 12);
+        });
     // Harry goes where the keys point in the picture.
     hook("PlayerMove", "Harry", [](Call &k) {
         u32 c = cam(), ahead = var(k.self, "aForward"), side = var(k.self, "aSideMove");
         if (!first_free() || flag(k.self, "bReverseInput")) return k.go();
-        float x, y, f = F32(ahead), s = F32(side), l;
+        float x, y, s = F32(side), l;
         if (!play_way(x, y)) x = (s > 0) - (s < 0), y = (real(k.self, "aForMove") > 0) - (real(k.self, "aForMove") < 0);
-        l = hypotf(x, y);
-        static float most; // what running straight ahead gives
-        most = SDL_max(most * .98f, SDL_max(fabsf(f), 2 * fabsf(s)));
+        l = hypotf(x, y), going = l > 0;
+        const float most = 6000 * SDL_min(l, 1.f); // what running straight ahead gave
         if (l > 0) F32(ahead) = most * y / l, F32(side) = most * x / l * .8f; // the game weighs them by .08 and .1
-        else F32(ahead) = F32(side) = 0, M32(var(k.self, "ScreenRelativeMovementYaw")) = M32(var(k.self, "ViewRotation") + 4);
+        else F32(ahead) = F32(side) = 0;
         bool relative = flag(k.self, "bScreenRelativeMovement");
         u32 r = var(c, "Rotation");
         s32 old[2] = {(s32)M32(r), (s32)M32(r + 4)};

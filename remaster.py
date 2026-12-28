@@ -315,16 +315,15 @@ def link_mac(built):
 # --- pictures ---
 def draw(py):
     malfoid = GAME / 'System/Malfoid.u'
-    if newer(ART / 'done', *ROOT.rglob('art/*'), *(ROOT / f'tools/{t}.py' for t in ('icon', 'doll', 'skin'))) and malfoid.exists():
+    if newer(ART / 'done', *ROOT.rglob('art/*'), *(ROOT / f'tools/{t}.py' for t in (game.ICON, 'doll', 'skin'))) and malfoid.exists():
         return
     with step('Drawing the new pictures'):
         shutil.rmtree(ART, ignore_errors=True)
         shutil.copytree(ROOT / 'art', ART, ignore=shutil.ignore_patterns('malfoid*'))
         with ThreadPoolExecutor() as side:
-            doll = side.submit(run, py, ROOT / 'tools/doll.py', ROOT / 'art/malfoid', GAME, malfoid) if game.ICON else side.submit(int)
-            skin = side.submit(run, py, ROOT / 'tools/skin.py', GAME, ART) if game.SKIN else side.submit(int)
-            if game.ICON:
-                run(py, ROOT / 'tools/icon.py', GAME, ART / 'icon.png')
+            doll = side.submit(run, py, ROOT / 'tools/doll.py', ROOT / 'art/malfoid', GAME, malfoid)
+            skin = side.submit(run, py, ROOT / 'tools/skin.py', GAME, ART)
+            run(py, ROOT / f'tools/{game.ICON}.py', GAME, ART / 'icon.png')
             doll.result(), skin.result()
         (ART / 'done').touch()
 
@@ -343,7 +342,8 @@ def frame_mac(pictures):
     shutil.rmtree(new, ignore_errors=True)
     for d in ('MacOS', 'Frameworks', 'Resources'):
         (new / 'Contents' / d).mkdir(parents=True)
-    info = plistlib.loads((ROOT / 'platform/mac/Info.plist').read_bytes()) | {'LSMinimumSystemVersion': MACOS}
+    ours = {'CFBundleExecutable': KEY, 'CFBundleIdentifier': f'local.{KEY}.native', 'CFBundleName': NAME, 'LSMinimumSystemVersion': MACOS}
+    info = plistlib.loads((ROOT / 'platform/mac/Info.plist').read_bytes()) | ours
     (new / 'Contents/Info.plist').write_bytes(plistlib.dumps(info))
     shutil.copytree(ROOT / 'lib/mac/SDL3.framework', new / 'Contents/Frameworks/SDL3.framework', symlinks=True)
     run('codesign', '-s', '-', '-f', new / 'Contents/Frameworks/SDL3.framework')
@@ -394,7 +394,7 @@ def pack_ipad(bundle, sim):
     (icons / 'Contents.json').write_text(
         '{"images":[{"filename":"icon.png","idiom":"universal","platform":"ios","size":"1024x1024"}],"info":{"author":"xcode","version":1}}'
     )
-    (work / 'you.xcconfig').write_text(f'DEVELOPMENT_TEAM = {team}\nPRODUCT_BUNDLE_IDENTIFIER = {bundle}\n')
+    (work / 'you.xcconfig').write_text(f'DEVELOPMENT_TEAM = {team}\nPRODUCT_BUNDLE_IDENTIFIER = {bundle}\nGAME_NAME = {NAME}\n')
     (work / 'resources').mkdir(exist_ok=True)
     kind = (
         ['-destination', 'generic/platform=iOS Simulator', 'ARCHS=arm64', 'CODE_SIGNING_ALLOWED=NO']
@@ -407,9 +407,9 @@ def pack_ipad(bundle, sim):
             'xcodebuild',
             '-quiet',
             '-project',
-            ROOT / 'platform/ios/Chamber.xcodeproj',
+            ROOT / 'platform/ios/Game.xcodeproj',
             '-scheme',
-            'Chamber',
+            'Game',
             '-configuration',
             'Release',
             '-derivedDataPath',
@@ -417,7 +417,7 @@ def pack_ipad(bundle, sim):
             *kind,
             'build',
         )
-    return work / f'xcode/Build/Products/Release-iphone{"simulator" if sim else "os"}/Chamber.app'
+    return work / f'xcode/Build/Products/Release-iphone{"simulator" if sim else "os"}/Game.app'
 
 
 def main():

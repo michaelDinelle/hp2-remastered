@@ -19,7 +19,7 @@ LIBRARIES = {
 }
 FIRE_LOOPS = 0x15790  # Fire's inner loops lie among its data from here on, because they rewrite themselves while they run
 KNOWN = '077e9c074d96e2c7f5ce754e789f3c30af89c47cf9dab231893d19f9a21c8116'  # the checksum of those libraries in the edition that is understood
-ICON = True
+ICON = 'icon'  # which of tools/ paints the app's icon
 # What our pages are made of: tools/skin.py. cut: of a crest that is a tile, how much at its edges is not the crest;
 # rim, wood: what is cut off a frame, and how much of the rest is wood (src/game.h has it, too)
 SKIN = {'stone': 'DungeonStonewall', 'crest': 'snakeface_DQ', 'cut': 19, 'light': (0.72, 0.92, 0.80), 'frame': 'blenheim', 'rim': 0, 'wood': 17 / 128, 'night': 0.38, 'gild': 0.72, 'pages': False}

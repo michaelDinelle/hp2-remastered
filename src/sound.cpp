@@ -1,3 +1,4 @@
+#include "game.h"
 // OpenAL32.dll and vorbisfile.dll: the few functions the engine uses, mixed here and played through SDL.
 #include "rt.h"
 #include "video.h"
@@ -98,9 +99,22 @@ static void mix(float *to, int frames) {
         s.left = l, s.right = r;
     }
 }
+// In the first game every child in a crowd has footsteps almost as loud as Harry's voice, and they add up. What is louder
+// than somebody speaking is held back, two thirds of what it is too much; quickly, and it is let go slowly.
+static void level(float *b, int frames) {
+    static float power, gain = 1;
+    const float speech = .1f * .1f;
+    for (int i = 0; i < frames; i++, b += 2) {
+        float now = (b[0] * b[0] + b[1] * b[1]) / 2;
+        power += (now - power) * (now > power ? 1 / 480.f : 1 / 16800.f); // 10 and 350 ms
+        if (i % 32 == 0) gain = power > speech ? powf(power / speech, -1 / 3.f) : 1;
+        b[0] *= gain, b[1] *= gain;
+    }
+}
 void sound_mix(float *b, int frames) {
     memset(b, 0, frames * 8);
     mix(b, frames);
+    if (HP == 1) level(b, frames);
     static int n;
     if ((n += frames) >= 48000 / 25) {
         for (int k : {0, 1}) heard[k][heard_at] = loudest[k], loudest[k] = 0;
@@ -313,7 +327,7 @@ enum { S_Rate = 0x3c, V_Side = 0x16 }; // what the engine itself reads and write
 REPLACE_C(glx_nothing, ()->u32 { return 0; })
 REPLACE_C(glx_voices, (u32 n)->u32 { return n; })
 REPLACE_C(glx_callback, (u32 f)->u32 { return more = f, start(), 0; })
-REPLACE_C(glx_volume, (u32 v, u32)->u32 { return effects = v / 127.f, 0; })
+REPLACE_C(glx_volume, (u32 v, u32)->u32 { return effects = v * v / 16384.f, 0; }) // twice, as the original's mixer did
 REPLACE_C(glx_info, (u32 version, u32 driver)->u32 {
     static u32 us = gwide("our own mixer");
     return M32(version) = M32(driver) = us, 0;
@@ -408,6 +422,12 @@ REPLACE_C(glx_start, (u32, u32 sample, s32 rate, s32 loud, s32 side, u32 first)-
     }
     set_voice(v, rate, loud, side < 0 ? 0x4000 : side);
     L;
+    if (static bool tell = getenv("COS_VOICES"); tell) { // for tests: what starts, and how loud
+        const auto &pcm = buffers[samples[sample].buffer].pcm;
+        float sum = 0, peak = 0;
+        for (float x : pcm) sum += x * x, peak = SDL_max(peak, fabsf(x));
+        logf_("voice %u ms: loud %d side %d rate %d stream %d, %.2f s, rms %.3f peak %.3f\n", ticks(), loud, side, rate, samples[sample].stream, pcm.size() / (float)SDL_max(1, buffers[samples[sample].buffer].channels) / SDL_max(1, buffers[samples[sample].buffer].rate), pcm.empty() ? 0 : sqrtf(sum / pcm.size()), peak);
+    }
     if (Source &s = sources[voices[v].source]; !samples[sample].stream) loudness(s, s.left, s.right), s.state = AL_PLAYING;
     return v;
 })

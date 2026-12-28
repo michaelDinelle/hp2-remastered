@@ -174,18 +174,24 @@ static std::string place_name(const std::string &level) {
         if (!strcasecmp(n[0], level.substr(0, level.find('.')).c_str())) return n[1];
     return level.substr(0, 4) == "Duel" ? "The Duelling Club" : "Hogwarts";
 }
+static int current;
+static std::string place_of(int n) { // the level a saved game is in
+    char b[100] = "";
+    if (FILE *f = fopen((slot_dir(n) + "/place.txt").c_str(), "r")) fgets(b, 100, f), fclose(f);
+    return b;
+}
+static std::string loaded_place;
+static std::string level_here() { // once it is loaded from a saved game the engine calls it by that file's name
+    std::string n = name_of(M32(obj(player(), "XLevel") + 0x18));
+    return strncasecmp(n.c_str(), "save", 4) ? n : loaded_place;
+}
 static void find_slots() {
     for (Slot &s : slots) drop_picture(s.shot);
     slots.clear();
     for (int n = 1; n < 100; n++) {
         struct stat st;
         if (stat((slot_dir(n) + "/Save0.usa").c_str(), &st)) continue;
-        Slot s = {n, st.st_mtime, "Hogwarts"};
-        if (FILE *f = fopen((slot_dir(n) + "/place.txt").c_str(), "r")) {
-            char b[100] = "";
-            if (fgets(b, 100, f)) s.place = place_name(b);
-            fclose(f);
-        }
+        Slot s = {n, st.st_mtime, place_name(place_of(n))};
         if (SDL_Surface *p = SDL_LoadBMP((slot_dir(n) + "/picture.bmp").c_str())) {
             SDL_Surface *c = SDL_ConvertSurface(p, SDL_PIXELFORMAT_ABGR8888);
             s.shot = make_picture(c->pixels, c->w, c->h);
@@ -205,7 +211,6 @@ static void use_slot(int n) { // where the engine saves and loads from now on
     for (u32 i = 0; paths && i < M32(all + 4); i++)
         if (utf8(M32(paths + 12 * i)).find(".usa") != std::string::npos) put_string(paths + 12 * i, p + "*.usa");
 }
-static int current;
 static std::vector<u32> small;
 static const int SW = 480, SH = 270;
 extern bool grab_small(std::vector<u32> &to, int w, int h); // render.cpp
@@ -225,7 +230,7 @@ void remember_picture() {
 }
 void saved(const std::string &file) {
     std::string d = file.substr(0, file.rfind('/'));
-    if (FILE *f = fopen((d + "/place.txt").c_str(), "w")) fputs(HP == 1 ? name_of(M32(obj(player(), "XLevel") + 0x18)).c_str() : text(obj(player(), "Level"), "LevelEnterText").c_str(), f), fclose(f); // 0x18: the file it came from
+    if (FILE *f = fopen((d + "/place.txt").c_str(), "w")) fputs(HP == 1 ? level_here().c_str() : text(obj(player(), "Level"), "LevelEnterText").c_str(), f), fclose(f); // 0x18: the file it came from
     if (float t = real(obj(player(), "Level"), "TimeSeconds"); HP == 1 && t < 3) pictured = d, picture_at = seconds() + 2.5f;
     else write_picture(d);
 }
@@ -291,7 +296,7 @@ static void quidditch() { // the first game's own pages for it
     run(book(), "OpenBook", {{"PageName", 0, "QUIDMATCH"}});
 }
 static void load(int n) {
-    use_slot(current = n);
+    use_slot(current = n), loaded_place = place_of(n);
     close_all();
     if (u32 b = book())
         if (flag(b, "bIsOpen")) run(b, "CloseBook");
@@ -546,7 +551,7 @@ static float row_y(int i) { // in the list, before it is moved
 static float most() { return rows.empty() ? 0 : SDL_max(0.f, row_y((int)rows.size() - 1) + row_h() + 14 - list_box().h); }
 static Box row_box(int i) {
     if (page == PAUSE) return {sides() + 22, 138.f + i * 42, 230, 40};
-    if (page == START || page == LEVEL) return {inset_left + LEFT_X, 236.f + i * 39, 250, 37};
+    if (page == START || page == LEVEL) return rows.size() > 5 ? Box{inset_left + LEFT_X, 224.f + i * 35, 250, 34} : Box{inset_left + LEFT_X, 236.f + i * 39, 250, 37};
     if (page == LOAD && !slots.empty()) return {sides() + i % across() * (card_w() + 34), list_box().y + row_y(i) - scroll, card_w(), row_h()};
     if (page == ASK) return {width / 2.f - 128 + i * 132, 262, 124, 36};
     Box l = list_box();
@@ -686,8 +691,9 @@ static void arrow(float x, float y, float size) { // the game's golden arrow, it
 static void draw_pointer() { // what UWindowRootWindow.DrawMouse does: a hand with a wand, and the spark HPConsole puts at its tip
     float x, y;
     if (!pointer(x, y)) return;
+    if constexpr (HP == 1) return ui_picture(our_picture("pointer.png"), x - 1, y - 1, 16, 24); // its arrow, painted anew by tools/skin.py
     ui_picture(picture("UWindow.Icons.MouseCursor"), x, y, 64, 64);
-    if constexpr (HP == 2) ui_fire("HP2_Menu.Icons.WandSpark", x - 32, y - 32, 64, 64);
+    ui_fire("HP2_Menu.Icons.WandSpark", x - 32, y - 32, 64, 64);
 }
 static void scene_words() { // what is said, in the middle and clear of the edges, readable on any picture
     extern std::string words[2];
@@ -1066,7 +1072,7 @@ static void castle_pause(float in) {
     u32 h = player();
     wall(in);
     float x = sides() + 22;
-    gilt("Paused", 34, x, 76), ui_text(place_name(name_of(M32(obj(h, "XLevel") + 0x18))), 16, x + 1, 100, LEFT, 0xe6d3a8ff, 0, ITALIC);
+    gilt("Paused", 34, x, 76), ui_text(place_name(level_here()), 16, x + 1, 100, LEFT, 0xe6d3a8ff, 0, ITALIC);
     big_rows();
     static const struct {
         const char *banner, *points;
@@ -1100,6 +1106,8 @@ static void castle_pause(float in) {
         ui_text(has[i].v, 17, bx + 65, y + 85, CENTER, 0x2a1604ff, 0, TITLE), ui_text(has[i].name, 13, bx + 65, y + 122, CENTER, SOFT);
     }
     bottom({{pad_used() ? "A" : "Enter", "Choose"}, {pad_used() ? "B" : "Esc", "Back to the game"}});
+    std::string n = game_text("Dobby", "n_" + level_here()); // what is to be done here, in the game's words
+    if (!n.empty()) ink(game_text("HPMenu", "objective_" + n), 14.5f, left + room / 2, 396, room - 20, 0xe6d3a8ff, CENTER, ITALIC);
 }
 static void castle_ask(float in) {
     wall(in);
@@ -1112,23 +1120,8 @@ static void castle_ask(float in) {
         i == hot ? gilt(rows[i].label, 19, b.x + b.w / 2, b.y + 24, CENTER) : ui_text(rows[i].label, 19, b.x + b.w / 2, b.y + 24, CENTER, 0xb99a62ff, 0x8a6a36ff, TITLE);
     }
 }
-// The name of a place as one comes to it: on the dark while it loads, and then for a moment over the place itself.
-std::string bound_for; // launcher.cpp: the game writes it into its log
-static std::string chapter, task;
-static float chapter_since;
-static void name_chapter(const std::string &level) {
-    std::string n = HP == 1 ? game_text("Dobby", "n_" + level.substr(0, level.find('.'))) : level;
-    chapter = n.empty() ? "" : place_name(level), task = HP == 1 && !n.empty() ? game_text("HPMenu", "objective_" + n) : "", chapter_since = seconds();
-}
-static void draw_chapter(bool dark) {
-    float t = seconds() - chapter_since, a = dark ? 1 : SDL_clamp(SDL_min(t * 3 + .4f, 5.5f - t), 0.f, 1.f), x = inset_left + 48;
-    if (dark) ui_rect(0, 0, width, 480, 0x050406ff);
-    if (chapter.empty() || a <= 0) return;
-    if (!dark) ui_rect(0, 270, width, 210, 0x00000000, 0x00000000 | (u32)(a * 130));
-    gilt(chapter, 31, x, 352, LEFT, a);
-    ui_rect(x, 363, SDL_min(1.f, .3f + t * .8f) * 170, 1.5f, faded(LIGHT, a), faded(LOW, a));
-    ink(task, 15.5f, x + 1, 385, 430, 0xf4ead200 | (u32)(a * 235), LEFT, ITALIC);
-}
+std::string bound_for; // launcher.cpp: where the game is going; it writes that into its log as it shows its loading screen
+static float dawn;     // since when we are there
 static void draw_tip() {
     extern std::string tip; // first.cpp
     static std::string last;
@@ -1146,13 +1139,15 @@ void menu_draw() {
     loading = false;
     if (curtain && !shown && seconds() - curtain < 4) return ui_begin(), ui_rect(0, 0, width, 480, 0x000000ff), ui_end();
     if (HP == 1 && !bound_for.empty()) { // the game shows its loading screen
-        name_chapter(bound_for), bound_for.clear();
-        return ui_begin(), draw_chapter(true), ui_end();
+        bound_for.clear();
+        return ui_begin(), ui_rect(0, 0, width, 480, 0x000000ff), ui_end();
     }
+    const float dark = HP == 1 && page != START ? 1 - (seconds() - dawn) / .45f : 0; // no loading screen: a blink, and one is there
     if (page == NONE) {
         ui_begin();
         draw_skip();
-        if (!game_menu_open() && !skipping()) draw_chapter(false), draw_tip();
+        if (!game_menu_open() && !skipping()) draw_tip();
+        if (dark > 0 && dark <= 1) ui_rect(0, 0, width, 480, (u32)(dark * 255), (u32)(dark * 255));
         scene_words();
         if constexpr (HP == 1) story_hints();
         aim_frame(), aim_draw();
@@ -1195,8 +1190,7 @@ void menu_tick() { // before every picture
     static bool playing;
     u32 h = player(), now = obj(h, "Level");
     if (now && now != level) {
-        level = now, playing = false, curtain = 0, apply();
-        name_chapter(titled ? "" : HP == 1 ? name_of(M32(obj(h, "XLevel") + 0x18)) : text(now, "LevelEnterText"));
+        level = now, playing = false, curtain = 0, dawn = seconds(), apply();
     }
     if (titled && h) {
         title_camera();

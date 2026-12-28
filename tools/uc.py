@@ -374,5 +374,43 @@ def main():
         print(p.name, 'version', p.version, sum(p.kind(e) == 'Class' for e in p.exports), 'classes')
 
 
+def pictures(game, file):
+    """The pictures in one of its files: name -> a function that gives colours 0-255 and where there is something."""
+    import numpy as np
+
+    file = next(f for f in game.glob('*/*') if f.name.lower() == file.lower())
+    p, found = Package(file), {}
+    places = {p.obj(i + 1, True): i for i in range(len(p.exports))}
+    for name, i in places.items():
+        e = p.exports[i]
+        if p.kind(e) != 'Texture' or not e[5]:
+            continue
+
+        def read(e=e):
+            r = Reader(p.d, e[6])
+            q = dict(properties(p, r))
+            r.idx(), r.raw('I')
+            size = r.idx()
+            px = np.frombuffer(p.d, np.uint8, size, r.at).reshape(int(q['VSize']), int(q['USize']))
+            r = Reader(p.d, p.exports[places[q['Palette']]][6])
+            properties(p, r)
+            pal = np.frombuffer(p.d, np.uint8, r.idx() * 4, r.at).reshape(-1, 4)[:, :3]
+            return pal[px].astype(float), px != 0  # color 0 is a hole
+        found[name.lower().split('.')[-1]] = read
+    return found
+
+
+def find(game, name):
+    """A picture, wherever it is."""
+    for f in sorted(game.glob('Textures/*')):
+        try:
+            t = pictures(game, f.name)
+        except Exception:
+            continue
+        if name.lower() in t:
+            return t[name.lower()]()
+    raise SystemExit(f'no picture {name}')
+
+
 if __name__ == '__main__':
     main()
