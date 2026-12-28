@@ -89,7 +89,7 @@ Every key can be changed under *Options, Controls*.
 | **Mac** | macOS 11 or newer | All 42 levels and a rough run through every chapter on Apple silicon with macOS 27 |
 | **iPad, iPhone** | iOS 16 or newer | Played on an iPad Pro (M4); an iPhone only in the simulator |
 | **Controllers** | What SDL knows, which is nearly all | The code is there; no real one has been held in hand yet |
-| **Windows** | | Not made yet. The old game still runs there with some persuasion |
+| **Windows** | | Not made yet |
 
 <p align="center"><img src="media/ipad.webp" width="620" alt="Quidditch on an iPad: a stick on the left, the snitch on the right"></p>
 
