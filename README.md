@@ -11,8 +11,6 @@
 
 <p align="center"><img src="media/then-and-now.webp" width="860" alt="The same moment in the bookshop, side by side. 2002: Draco in 4:3 with black borders. Now: Malfoid in full widescreen. Both say: Potter, you've got yourself a girlfriend!"></p>
 
-https://github.com/user-attachments/assets/aade559b-0efb-4e2e-b29a-be1a882f7bde
-
 **No part of the game is in here.** You bring your own disc, and your Mac makes the rest from it.
 
 ## Make it yours
