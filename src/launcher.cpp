@@ -74,13 +74,16 @@ struct Archive { // our part of one, by the address of its object
 };
 static std::map<u32, Archive> archives;
 static u32 archive_table;
+// What a level remembers, NAME_pa.usa. Those of our first versions lack the names and garble the level: only marked ones count.
+static const char MARK[] = "with names";
+static bool memory(const std::string &p) { return p.size() > 7 && !strcasecmp(p.c_str() + p.size() - 7, "_pa.usa"); }
 static void close_archive(u32 o) {
     auto i = archives.find(o);
     if (i == archives.end()) return;
     Archive &a = i->second;
     if (a.write) {
         FILE *f = fopen(a.path.c_str(), "wb");
-        if (f) fwrite(a.data.data(), 1, a.data.size(), f), fclose(f);
+        if (f) fwrite(a.data.data(), 1, a.data.size(), f), fwrite(MARK, 1, memory(a.path) ? sizeof MARK : 0, f), fclose(f);
         a.write = false;
     }
 }
@@ -192,6 +195,11 @@ static u32 make_files() {
             if (!read_file(a.path, a.data)) {
                 if (flags & 1) fatal("cannot read %s", a.path.c_str());
                 return 0;
+            }
+            if (memory(a.path)) {
+                size_t n = a.data.size();
+                if (n < sizeof MARK || memcmp(&a.data[n - sizeof MARK], MARK, sizeof MARK)) return logf_("%s is of an older version: the level begins anew\n", a.path.c_str()), 0;
+                a.data.resize(n - sizeof MARK);
             }
             return make_archive(std::move(a));
         }),
@@ -518,8 +526,8 @@ void console(const char *command) { // as if typed in: the game's own commands a
 float step_seconds = 1 / 60.f;
 static float even(float real) {
     static float usual, owed;
-    if (filming()) return real;
     if (skipping()) return HP == 1 ? 1 / 20.f : real; // it has no other hurry
+    if (filming()) return real;
     if (real > .07f || usual == 0) return usual = SDL_min(real, 1 / 60.f), owed = 0, real; // a level was loading
     usual += (real - usual) * .06f, owed += real - usual;
     float back = SDL_clamp(owed * .08f, usual * -.12f, usual * .12f);

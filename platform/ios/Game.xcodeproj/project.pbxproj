@@ -136,6 +136,7 @@
 				LastUpgradeCheck = 1430;
 				TargetAttributes = {
 					6CD6A76C25842E72E482859C = {
+						DevelopmentTeam = R4ZQV7T946;
 						ProvisioningStyle = Automatic;
 					};
 				};
@@ -276,6 +277,7 @@
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				EXECUTABLE_NAME = remaster;
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
 					"\"../../lib/ios\"",
@@ -301,6 +303,7 @@
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				EXECUTABLE_NAME = remaster;
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
 					"\"../../lib/ios\"",

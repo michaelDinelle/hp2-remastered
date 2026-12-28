@@ -338,6 +338,7 @@ static void script() {
             sscanf(a, "%63s %63s %d", group, item, &x);
             run(obj(player(), "managerStatus"), "IncrementCount", {{"classGroup", find_object("Class", group)}, {"classItem", find_object("Class", item)}, {"nNum", (u32)x}});
         }
+        else if (!strcmp(c, "look")) { extern void original_look(bool); original_look(atoi(a)); } // look 1: as in 2001
         else if (!strcmp(c, "pick")) { extern float pick[2]; if (sscanf(a, "%f %f", pick, pick + 1) < 2) pick[0] = -1; }
         else if (!strcmp(c, "cam")) view.on = sscanf(a, "%f %f %f %d %d %f", &view.at[0], &view.at[1], &view.at[2], &view.turn[0], &view.turn[1], &view.angle) > 2;
         else if (!strcmp(c, "where")) {
@@ -392,6 +393,9 @@ static void script() {
             if (!is_a(o, "CutScene") || obj(o, "XLevel") != obj(player(), "XLevel")) return;
             if (flag(o, "bPlaying")) run(o, "ForceFinish");
             M32(var(o, "nPlayedCount")) = 1, set_flag(o, "bPlayOnce", true);
+        });
+        else if (!strcmp(c, "scene") && HP == 1) each_object([&](u32 o) { // scene CutScene1
+            if (name_of(o) == a && obj(o, "XLevel") == obj(player(), "XLevel")) run(o, "StartPlaying");
         });
         else if (!strcmp(c, "scene")) each_object([&](u32 o) { // scene 00309QuidditchSlyInter: that one begins
             if (is_a(o, "CutScene") && obj(o, "XLevel") == obj(player(), "XLevel") && !strcasecmp(text(o, "FileName").c_str(), a)) M32(var(o, "nPlayedCount")) = 0, run(o, "Play");

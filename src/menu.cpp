@@ -205,9 +205,9 @@ static void use_slot(int n) { // where the engine saves and loads from now on
     mkdir((home() + "/Save").c_str(), 0755), mkdir(slot_dir(n).c_str(), 0755), mkdir((slot_dir(n) + "/cache").c_str(), 0755);
     std::string p = std::string(HOME) + "\\Save\\Game " + std::to_string(n) + "\\";
     u32 sys = M32(export_addr("Core", "?GSys@@3PAVUSystem@@A")), all = var(sys, "Paths"), paths = all ? M32(all) : 0;
-    for (const char *n : {"SavePath", "CachePath"})
-        if (u32 a = var(sys, n)) put_string(a, p);
-        else logf_("the engine has no %s\n", n);
+    u32 save = var(sys, "SavePath"), other = HP == 1 ? var(sys, "CachePath") : save + 12; // the second engine has another one behind it, the slot's, without a name
+    if (!save || !other) return logf_("the engine has no path for saved games\n");
+    put_string(save, p), put_string(other, p);
     for (u32 i = 0; paths && i < M32(all + 4); i++)
         if (utf8(M32(paths + 12 * i)).find(".usa") != std::string::npos) put_string(paths + 12 * i, p + "*.usa");
 }
