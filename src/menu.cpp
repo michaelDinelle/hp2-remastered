@@ -650,8 +650,9 @@ static void scene_words() { // what is said, in the middle and clear of the edge
             words[i].erase(a, b == std::string::npos ? b : b - a + 1);
         }
         if (words[i].find_first_not_of(' ') == std::string::npos || !settings.subtitles) continue;
-        const float size = 19, step = 24;
-        auto lines = wrap(words[i], size, SDL_min(width - 120.f, 620.f));
+        static const char *large = getenv("COS_WORDS"); // for films to be seen on a phone
+        const float size = large ? atof(large) : 19, step = large ? size * 1.2f : 24;
+        auto lines = wrap(words[i], size, SDL_min(width - (large ? 50.f : 120.f), 620.f));
         float y = i ? 40 : 480 - 26 - step * (lines.size() - 1), middle = width / 2.f;
         if (i) ui_rect(0, 0, width, y + step * lines.size() + 10, 0x000010a0, 0x00001000);
         else ui_rect(0, y - 60, width, 540 - y, 0x00001000, 0x000010b0);
