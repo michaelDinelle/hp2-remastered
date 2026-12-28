@@ -373,6 +373,7 @@ static void script() {
             sscanf(a, "%63s %63s", who, what);
             each_object([&](u32 o) { if (is_a(o, who) && obj(o, "XLevel") == obj(player(), "XLevel")) run(o, "GotoState", {{"NewState", fname(what)}}); });
         }
+        else if (!strcmp(c, "order")) run(player(), "ConsoleCommand", {{"Command", 0, a}}); // order SaveGame 0: what one could type into the console
         else if (!strcmp(c, "take")) take(a);
         else if (!strcmp(c, "cut")) take(nullptr);
         else if (!strcmp(c, "pad")) pad_button(atoi(a), strchr(a, ' ') && atoi(strchr(a, ' '))); // a controller's button and 1 or 0

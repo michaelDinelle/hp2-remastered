@@ -892,6 +892,7 @@ static void draw_hints() {
     if (page == OPTIONS) hint(pad ? "LB RB" : "Q  E", "Pages");
     hint(pad ? "B" : "Esc", "Back");
 }
+static bool staged() { return page == OPTIONS && !above && hot < (int)rows.size() && rows[hot].label == "Malfoy"; } // a figure stands before the camera
 void menu_draw() {
     bool shown = loading;
     loading = false;
@@ -937,7 +938,9 @@ void menu_draw() {
         }
     } else {
         scroll += (wish - scroll) * SDL_min(1.f, step_seconds * 16);
-        ui_blur(.9f * in), ui_rect(0, 0, width, 480, 0x04061c00 | (u32)(120 * in));
+        static float dark = 120;
+        dark += ((staged() ? 246 : 120) - dark) * SDL_min(1.f, step_seconds * 12); // the figure belongs in the card, not behind the page
+        ui_blur(.9f * in), ui_rect(0, 0, width, 480, 0x04061c00 | (u32)(dark * in));
         draw_bar(in), draw_list(in), draw_card(in);
         if (!touch) draw_hints();
     }
@@ -965,7 +968,7 @@ void menu_tick() { // before every picture
         set_flag(h, "bHidden", true);
         if (!playing) playing = true, run(h, "StopAllMusic", {}), run(h, "PlayMusic", {{"Song", 0, "sm_dia_Ambient02_01"}, {"FadeInTime", 0x3f000000}});
     }
-    malfoid_stage(page == OPTIONS && !above && hot < (int)rows.size() && rows[hot].label == "Malfoy", titled);
+    malfoid_stage(staged(), titled);
     hide_flat = titled || page == OPTIONS; // in the options you see the world change behind them
     if (u32 p = obj(book(), "curPage"); p && page == NONE && is_a(p, "FEInGamePage"))
         if (u32 w = obj(p, "ConfirmQuit")) M32(var(p, "ConfirmQuit")) = 0, run(w, "Close", {{"bByParent", 0}}), open_leave();

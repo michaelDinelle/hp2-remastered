@@ -60,14 +60,15 @@ void malfoid_stage(bool on, bool titled) {
         guest_call(play, {fname("Idle"), 1, 0x3f800000, 0, 0, 0, 0}, figure);
     }
     static float last; // in the middle of a game the world stands still behind the options; not so on this stage
-    static u64 then;
+    static double then;
+    double now = now_ns() / 1e9;
     f32a &frame = F32(var(figure, "AnimFrame"));
-    float dt = SDL_min((SDL_GetTicks() - then) / 1000.f, .1f);
+    float dt = SDL_min(float(now - then), .1f);
     if (frame == last) frame = fmodf(frame + real(figure, "AnimRate") * dt, 1);
-    last = frame, then = SDL_GetTicks();
+    last = frame, then = now;
     float yaw = view.turn[1] * (float)M_PI / 32768, up = view.turn[0] * (float)M_PI / 32768, far = 66;
     f32a p[3];
     p[0] = view.at[0] + far * cosf(up) * cosf(yaw), p[1] = view.at[1] + far * cosf(up) * sinf(yaw), p[2] = view.at[2] + far * sinf(up) - 66; // its feet; the camera looks at the tie
     guest_call(export_addr("Engine", "?FarMoveActor@ULevel@@UAEHPAVAActor@@VFVector@@HH@Z"), {figure, *(u32 *)&p[0], *(u32 *)&p[1], *(u32 *)&p[2], 0, 1}, here);
-    M32(var(figure, "Rotation") + 4) = view.turn[1] + 32768 + (int)(fmodf(SDL_GetTicks() / 1000.f, 7) / 7 * 65536);
+    M32(var(figure, "Rotation") + 4) = view.turn[1] + 32768 + (int)(fmod(now, 7) / 7 * 65536);
 }
