@@ -85,4 +85,4 @@ Curious? [How it works](docs/how-it-works.md). Another game? The [remaster-game]
 - A free fan project. Harry Potter belongs to its author and Warner Bros., the game to Electronic Arts. None of them made, support or approved this.
 - The finished app contains the game, so **do not pass it on**, and please do not ask here where to download the game.
 - Our code: [MIT](LICENSE). [Other people's work](THIRD-PARTY.md): under their licenses.
-- You hold rights in this and want something changed? [Open an issue](../../issues), and it will be looked at at once.
+- You hold rights in this and want something changed? [Open an issue](../../issues) and it will be dealt with right away.
