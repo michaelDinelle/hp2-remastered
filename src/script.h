@@ -4,6 +4,7 @@
 #include <functional>
 
 std::string name_of(u32 object);
+u32 fname(const char *name); // the number the engine knows a name by
 u32 class_of(u32 object);
 bool is_a(u32 object, const char *cls);
 u32 var(u32 object, const char *name, u32 *mask = nullptr); // address of a variable, 0 if there is none

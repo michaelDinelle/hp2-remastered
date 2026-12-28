@@ -328,6 +328,38 @@ static void script() {
             u32 p = var(o, "Location");
             logf_("%s %s at %.0f %.0f %.0f sells %d\n", name_of(class_of(o)).c_str(), name_of(o).c_str(), p ? F32(p) : 0, p ? F32(p + 4) : 0, p ? F32(p + 8) : 0, var(o, "CharacterSells") ? M8(var(o, "CharacterSells")) : 0);
         });
+        else if (!strcmp(c, "wear") || !strcmp(c, "place")) { // wear Draco Malfoid.MalfoidMesh; place Draco X Y Z YAW
+            char who[64] = {}, mesh[64] = {};
+            float p[3] = {};
+            int yaw = 0;
+            sscanf(a, "%63s %63s", who, mesh), sscanf(a, "%*s %f %f %f %d", p, p + 1, p + 2, &yaw);
+            u32 m = *c == 'w' ? run(player(), "DynamicLoadObject", {{"ObjectName", 0, mesh}, {"ObjectClass", find_object("Class", "SkeletalMesh")}, {"MayFail", 1}}) : 0;
+            std::vector<u32> all;
+            each_object([&](u32 o) { if (is_a(o, who) && var(o, "Location") && obj(o, "XLevel") == obj(player(), "XLevel") && !flag(o, "bHidden")) all.push_back(o); });
+            logf_("%s: %d of them, mesh %x\n", who, (int)all.size(), m);
+            for (u32 o : all)
+                if (m) {
+                    M32(var(o, "Mesh")) = m;
+                    M8(var(o, "AmbientGlow")) = 65; // as the main characters have it
+                    for (u32 k = 0; k < 8; k++) M32(var(o, "MultiSkins") + 4 * k) = 0;
+                }
+                else {
+                    guest_call(export_addr("Engine", "?FarMoveActor@ULevel@@UAEHPAVAActor@@VFVector@@HH@Z"), {o, *(u32 *)p, *(u32 *)(p + 1), *(u32 *)(p + 2), 0, 1}, M32(var(o, "XLevel")));
+                    M32(var(o, "Rotation") + 4) = yaw, M32(var(o, "DesiredRotation") + 4) = yaw;
+                    break; // one of them is enough
+                }
+        }
+        else if (!strcmp(c, "can")) { // can Draco Walk: does he know this move?
+            char who[64] = {}, what[64] = {};
+            sscanf(a, "%63s %63s", who, what);
+            bool said = false;
+            each_object([&](u32 o) { if (!said && is_a(o, who) && obj(o, "XLevel") == obj(player(), "XLevel")) said = true, logf_("can %s %s %d\n", who, what, run(o, "HasAnim", {{"Sequence", fname(what)}})); });
+        }
+        else if (!strcmp(c, "act")) { // act Draco Walk: all of them, again and again
+            char who[64] = {}, what[64] = {};
+            sscanf(a, "%63s %63s", who, what);
+            each_object([&](u32 o) { if (is_a(o, who) && obj(o, "XLevel") == obj(player(), "XLevel")) run(o, "GotoState", {{"NewState", fname("None")}}), run(o, "LoopAnim", {{"Sequence", fname(what)}, {"Rate", 0x3f800000}}); });
+        }
         else if (!strcmp(c, "take")) take(a);
         else if (!strcmp(c, "cut")) take(nullptr);
         else if (!strcmp(c, "pad")) pad_button(atoi(a), strchr(a, ' ') && atoi(strchr(a, ' '))); // a controller's button and 1 or 0

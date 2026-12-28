@@ -737,7 +737,8 @@ REPLACE(ren_DrawTriangles, (u32 o, u32 frame, u32 info, u32 pts, s32 n, u32 idx,
     v.resize(n);
     for (int i = 0; i < n; i++) {
         u32 p = M32(pts + 4 * i);
-        v[i] = point(frame, F32(p + 0x10), F32(p + 0x14), F32(p + 0x1c) * rp);
+        // Of cloth with two sides the engine pulls each point nearer, once for every triangle that looks away: linings came through throats.
+        v[i] = point(frame, F32(p + 0x10), F32(p + 0x14), old_look ? F32(p + 0x1c) * rp : 1 / F32(p + 8));
         v[i].color = flags & PF_Modulated ? ~0u : rgba(F32(p + 0x30), F32(p + 0x34), F32(p + 0x38), F32(p + 0x3c));
         if (fogged) v[i].fog = rgba(F32(p + 0x40), F32(p + 0x44), F32(p + 0x48), 0);
         v[i].uv[0][0] = F32(p + 0x50) * us, v[i].uv[0][1] = F32(p + 0x54) * vs;

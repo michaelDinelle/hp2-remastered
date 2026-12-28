@@ -60,7 +60,7 @@ u32 find_object(const char *cls, const char *name) {
     });
     return r;
 }
-static u32 fname(const char *n) {
+u32 fname(const char *n) {
     static std::map<std::string, u32> made;
     auto [i, fresh] = made.try_emplace(n, 0);
     if (fresh) {

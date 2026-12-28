@@ -1,0 +1,682 @@
+/// Malfoid. A student for the 2002 game, built to its rules: one welded skin, a mirrored body, three paintings of 256 points.
+/// `malfoid bake OUT FROM` writes the model and its paintings. FROM/2.rgba is the painting of Draco's head, taken from the
+/// player's own copy of the game: her hair is painted with his. Built with Bloodshot 0.1.0 (Blood 0.0.23).
+namespace bloodshot.malfoid
+
+priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+priv fn uv(u: f32, w: f32) -> bloodshot.UV3D { bloodshot.UV3D { u, v: w } }
+priv fn rgb(r: f32, g: f32, b: f32) -> bloodshot.V3 { bloodshot.v3(r / 255.0, g / 255.0, b / 255.0) }
+
+// --- the doll: points tied to bones, triangles with their place on a painting ---
+// In a tie @ is the side (L, R), ^ the other side, ~ lft or rt, # left or rt, % 2 or 1. x is forward, y her left, z up.
+
+priv struct Pt { at: bloodshot.V3, tie: str }
+@derive(Copy)
+priv struct Tri { mat: u64, a: u64, b: u64, c: u64, ua: bloodshot.UV3D, ub: bloodshot.UV3D, uc: bloodshot.UV3D, whole: f32 }
+priv struct Doll { pts: Vec<Pt> = [], tris: Vec<Tri> = [] }
+
+fn Doll.pt(mut d: Doll, x: f32, y: f32, z: f32, tie: str) -> u64 {
+    d.pts.push(Pt { at: v(x, y, z), tie: tie.clone() })
+    d.pts.len() - 1
+}
+/// A triangle that looks away from `core`. `whole` is twice the middle of a painting that shows both halves, or 0.
+fn Doll.tri(mut d: Doll, mat: u64, core: bloodshot.V3, a: u64, b: u64, c: u64, ua: bloodshot.UV3D, ub: bloodshot.UV3D, uc: bloodshot.UV3D, whole: f32) {
+    let p = d.pts[a].at
+    let n = d.pts[b].at.sub(p).cross(d.pts[c].at.sub(p))
+    let m = p.add(d.pts[b].at).add(d.pts[c].at).mul(1.0 / 3.0).sub(core)
+    if n.dot(m) >= 0.0 { d.tris.push(Tri { mat, a, b, c, ua, ub, uc, whole }) }
+    else { d.tris.push(Tri { mat, a, b: c, c: b, ua, ub: uc, uc: ub, whole }) }
+}
+/// Cloth between two rows of points.
+fn Doll.strip(mut d: Doll, mat: u64, core: bloodshot.V3, up: [u64], dn: [u64], uu: [f32], ud: [f32], v0: [f32], v1: [f32], whole: f32) {
+    for j in 0..up.len - 1 {
+        let a = up[j]; let b = up[j + 1]; let e = dn[j]; let f = dn[j + 1]
+        let ta = uv(uu[j], v0[j]); let tb = uv(uu[j + 1], v0[j + 1]); let te = uv(ud[j], v1[j]); let tf = uv(ud[j + 1], v1[j + 1])
+        // the shorter diagonal, as a hand would cut it
+        let x = d.pts[a].at.sub(d.pts[f].at); let y = d.pts[b].at.sub(d.pts[e].at)
+        if x.dot(x) <= y.dot(y) {
+            if a != b { d.tri(mat, core, a, b, f, ta, tb, tf, whole) }
+            if e != f { d.tri(mat, core, a, f, e, ta, tf, te, whole) }
+        } else {
+            if a != b { d.tri(mat, core, a, b, e, ta, tb, te, whole) }
+            if e != f { d.tri(mat, core, b, f, e, tb, tf, te, whole) }
+        }
+    }
+}
+priv fn same(x: f32, n: u64) -> Vec<f32> { Vec.filled<f32>(n, x) }
+priv fn side(tie: str, left: bool) -> str {
+    let a = if left { "L" } else { "R" }; let b = if left { "R" } else { "L" }
+    tie.replace("@", a).replace("^", b).replace("~", if left { "lft" } else { "rt" }).replace("#", if left { "left" } else { "rt" }).replace("%", if left { "2" } else { "1" })
+}
+priv fn flip(t: Tri, w: bloodshot.UV3D) -> bloodshot.UV3D { if t.whole > 0.0 { uv(t.whole - w.u, w.v) } else { w } }
+/// The other half.
+fn Doll.mirror(mut d: Doll) {
+    let n = d.pts.len(); let t = d.tris.len()
+    let twin = Vec.with_capacity<u64>(n)
+    for i in 0..n {
+        let p = d.pts[i].at; let tie = d.pts[i].tie.clone()
+        if std.f32.abs(p.y) < 0.001 { twin.push(i) }
+        else { twin.push(d.pt(p.x, -p.y, p.z, side(tie, false))) }
+        d.pts[i].tie = side(tie, true)
+    }
+    for i in 0..t {
+        let q = d.tris[i]
+        d.tris.push(Tri { mat: q.mat, a: twin[q.a], b: twin[q.c], c: twin[q.b], ua: flip(q, q.ua), ub: flip(q, q.uc), uc: flip(q, q.ub), whole: q.whole })
+    }
+}
+
+// --- her shape ---
+
+priv const BODY: u64 = 0
+priv const ROBE: u64 = 1
+priv const HEAD: u64 = 2
+
+priv fn robe_v(z: f32) -> f32 { 2.0 + (64.0 - z) * 4.62 }
+
+/// Six points around an arm that hangs down and out, from the lowest one forward.
+priv fn sleeve_ring(c: bloodshot.V3, back: f32, high: f32, low: f32) -> Vec<bloodshot.V3> {
+    let o = Vec.new<bloodshot.V3>()
+    for q in [v(-0.1, -1.0, 0.0), v(0.86, -0.5, 0.0), v(0.86, 0.5, 0.0), v(0.0, 1.0, 0.0), v(-0.86, 0.5, 0.0), v(-0.9, -0.5, 0.0)] {
+        o.push(c.add(v(q.x * back, 0.0, 0.0)).add(v(0.0, 0.681, 0.732).mul(q.y * (if q.y < 0.0 { low } else { high }))))
+    }
+    o
+}
+priv fn robe_vs(rows: [f32]) -> Vec<f32> { let o = Vec.new<f32>(); for z in rows { o.push(robe_v(z)) }; o }
+
+priv fn robe(mut d: Doll) {
+    let sh = "Spine2:.2|@ Clavicle:.4|@ UpperArm:.4"; let ch = "Spine1:.33|Spine2:.34|@ UpperArm:.33"
+    let a0 = d.pt(2.0, 0.0, 62.9, "Spine2"); let a1 = d.pt(1.3, 2.3, 63.5, "Spine2"); let a2 = d.pt(-1.5, 2.8, 64.2, "Spine2"); let a5 = d.pt(-4.2, 0.0, 63.9, "Spine2")
+    let b0 = d.pt(3.4, 0.0, 61.0, "Spine2"); let b1 = d.pt(3.0, 3.7, 61.3, "Spine2:.5|@ Clavicle:.5"); let b2 = d.pt(1.6, 7.6, 61.5, sh)
+    let bt = d.pt(-0.5, 8.7, 62.2, sh); let b4 = d.pt(-2.5, 8.0, 61.8, sh); let b5 = d.pt(-6.9, 0.0, 61.9, "Spine2"); let bh = d.pt(-5.6, 4.4, 61.4, "Spine2")
+    let c0 = d.pt(4.8, 0.0, 57.4, "Spine1:.5|Spine2:.5"); let c1 = d.pt(4.5, 3.8, 57.4, "Spine1:.5|Spine2:.5"); let c2 = d.pt(2.9, 7.5, 57.6, ch)
+    let c3 = d.pt(-0.5, 8.2, 55.3, ch); let c4 = d.pt(-4.4, 7.2, 57.4, ch); let c5 = d.pt(-8.0, 0.0, 57.0, "Spine2")
+    let e0 = d.pt(5.3, 0.0, 52.2, "Spine1"); let e1 = d.pt(4.9, 3.6, 52.2, "Spine1"); let e2 = d.pt(3.0, 6.6, 52.0, "Spine1")
+    let e3 = d.pt(-0.9, 7.4, 51.7, "Spine1"); let e4 = d.pt(-4.4, 5.6, 51.9, "Spine1"); let e5 = d.pt(-6.3, 0.0, 51.9, "Spine1")
+    let w = "Pelvis:.5|Spine:.5"
+    let f0 = d.pt(5.2, 0.0, 46.0, w); let f1 = d.pt(4.8, 3.4, 46.0, w); let f2 = d.pt(3.2, 6.2, 45.8, w)
+    let f3 = d.pt(-0.9, 7.2, 45.5, w); let f4 = d.pt(-4.8, 5.1, 45.2, w); let f5 = d.pt(-6.6, 0.0, 45.0, w)
+    let g0 = d.pt(5.1, 0.0, 40.6, "Pelvis"); let g1 = d.pt(4.7, 3.8, 40.7, "Pelvis:.5|Cloak01@1:.5"); let g2 = d.pt(3.1, 6.7, 40.8, "Pelvis:.5|Cloak01@1:.5")
+    let g3 = d.pt(-1.2, 8.2, 41.0, "Pelvis:.5|Cloak01@1:.25|Cloak02@@1:.25"); let g4 = d.pt(-5.7, 5.1, 41.0, "Pelvis:.5|Cloak02@@1:.5"); let g5 = d.pt(-7.4, 0.0, 40.8, "Cloak01C1")
+    let u: Vec<f32> = [0.0, 27.0, 50.0, 76.0, 102.0, 128.0]
+    let k = v(-1.0, 0.0, 58.0)
+    // neck to shoulders, front then back
+    d.tri(ROBE, k, a0, a1, b1, uv(0.0, robe_v(62.9)), uv(20.0, robe_v(63.6)), uv(27.0, robe_v(61.3)), 256.0)
+    d.tri(ROBE, k, a0, b1, b0, uv(0.0, robe_v(62.9)), uv(27.0, robe_v(61.3)), uv(0.0, robe_v(61.0)), 256.0)
+    d.tri(ROBE, k, a1, b2, b1, uv(20.0, robe_v(63.6)), uv(50.0, robe_v(61.5)), uv(27.0, robe_v(61.3)), 256.0)
+    d.tri(ROBE, k, a1, a2, b2, uv(20.0, robe_v(63.6)), uv(42.0, robe_v(64.2)), uv(50.0, robe_v(61.5)), 256.0)
+    d.tri(ROBE, k, a2, bt, b2, uv(42.0, robe_v(64.2)), uv(64.0, robe_v(62.6)), uv(50.0, robe_v(61.5)), 256.0)
+    d.tri(ROBE, k, a2, b4, bt, uv(96.0, robe_v(64.2)), uv(86.0, robe_v(61.8)), uv(78.0, robe_v(62.6)), 256.0)
+    d.tri(ROBE, k, a2, bh, b4, uv(96.0, robe_v(64.2)), uv(106.0, robe_v(61.2)), uv(86.0, robe_v(61.8)), 256.0)
+    d.tri(ROBE, k, a2, a5, b5, uv(96.0, robe_v(64.2)), uv(128.0, robe_v(64.2)), uv(128.0, robe_v(61.6)), 256.0)
+    d.tri(ROBE, k, a2, b5, bh, uv(96.0, robe_v(64.2)), uv(128.0, robe_v(61.6)), uv(106.0, robe_v(61.2)), 256.0)
+    // chest and back; the armhole stays open between b2, bt, b4, c4, c3 and c2
+    d.strip(ROBE, k, [b0, b1, b2], [c0, c1, c2], [0.0, 27.0, 50.0], [0.0, 27.0, 50.0], robe_vs([61.0, 61.3, 61.5]), robe_vs([57.4, 57.4, 57.6]), 256.0)
+    d.strip(ROBE, k, [bh, b5], [c4, c5], [106.0, 128.0], [102.0, 128.0], robe_vs([61.2, 61.6]), robe_vs([57.4, 57.0]), 256.0)
+    d.tri(ROBE, k, b4, bh, c4, uv(86.0, robe_v(61.8)), uv(106.0, robe_v(61.2)), uv(102.0, robe_v(57.4)), 256.0)
+    d.strip(ROBE, k, [c0, c1, c2, c3, c4, c5], [e0, e1, e2, e3, e4, e5], u, u, robe_vs([57.4, 57.4, 57.6, 55.3, 57.4, 57.0]), robe_vs([52.2, 52.2, 52.0, 51.7, 51.9, 51.9]), 256.0)
+    d.strip(ROBE, k, [e0, e1, e2, e3, e4, e5], [f0, f1, f2, f3, f4, f5], u, u, robe_vs([52.2, 52.2, 52.0, 51.7, 51.9, 51.9]), robe_vs([46.0, 46.0, 45.8, 45.5, 45.2, 45.0]), 256.0)
+    d.strip(ROBE, k, [f0, f1, f2, f3, f4, f5], [g0, g1, g2, g3, g4, g5], u, u, robe_vs([46.0, 46.0, 45.8, 45.5, 45.2, 45.0]), robe_vs([40.6, 40.7, 40.8, 41.0, 41.0, 40.8]), 256.0)
+    // the open part below, on the cloak's own bones
+    let rows: Vec<Vec<u64>> = [
+        [g1, g2, g3, g4, g5]
+        [d.pt(4.4, 5.0, 34.2, "Cloak01@1:.5|Cloak01@2:.5"), d.pt(2.6, 8.1, 34.3, "Cloak01@1:.5|Cloak01@2:.5"), d.pt(-2.2, 9.7, 34.4, "Cloak01@1:.5|Cloak02@@1:.5"), d.pt(-7.0, 5.6, 34.4, "Cloak02@@1:.5|Cloak02@@2:.5"), d.pt(-8.1, 0.0, 34.4, "Cloak01C1:.5|Cloak01C2:.5")]
+        [d.pt(4.0, 6.6, 26.2, "Cloak01@2:.5|Cloak01@3:.5"), d.pt(2.4, 9.8, 26.3, "Cloak01@2:.5|Cloak01@3:.5"), d.pt(-3.1, 11.6, 26.5, "Cloak01@2:.5|Cloak02@@2:.5"), d.pt(-8.4, 6.7, 26.4, "Cloak02@@2:.5|Cloak02@@3:.5"), d.pt(-9.2, 0.0, 26.3, "Cloak01C2:.5|Cloak01C3:.5")]
+        [d.pt(3.6, 8.2, 17.3, "Cloak01@3:.5|Cloak01@4:.5"), d.pt(2.0, 11.5, 17.4, "Cloak01@3:.5|Cloak01@4:.5"), d.pt(-4.0, 13.6, 17.6, "Cloak01@3:.5|Cloak02@@3:.5"), d.pt(-9.7, 7.8, 17.5, "Cloak02@@3:.5|Cloak02@@4:.5"), d.pt(-10.2, 0.0, 17.3, "Cloak01C3:.5|Cloak01C4:.5")]
+        [d.pt(3.2, 9.9, 9.6, "Cloak01@4"), d.pt(1.4, 13.3, 9.7, "Cloak01@4"), d.pt(-5.4, 15.7, 9.9, "Cloak01@4:.5|Cloak02@@4:.5"), d.pt(-11.0, 8.9, 9.7, "Cloak02@@4"), d.pt(-11.4, 0.0, 9.6, "Cloak01C4")]
+    ]
+    let zs: Vec<f32> = [40.8, 34.3, 26.3, 17.4, 9.7]
+    let w5: Vec<f32> = [27.0, 50.0, 76.0, 102.0, 128.0]
+    for i in 0..4 { d.strip(ROBE, v(-2.0, 0.0, zs[i] - 3.0), rows[i], rows[i + 1], w5, w5, same(robe_v(zs[i]), 5), same(robe_v(zs[i + 1]), 5), 256.0) }
+
+    // sleeve: shoulder, elbow, cuff, and the dark inside up to the wrist
+    let arm = v(0.0, 0.732, -0.681)
+    let elbow = sleeve_ring(v(-1.4, 15.7, 52.4), 3.2, 3.1, 3.4); let cuff = sleeve_ring(v(-1.8, 23.3, 45.3), 4.5, 4.2, 5.6); let wrist = sleeve_ring(v(-1.1, 23.2, 45.6), 1.3, 1.1, 1.1)
+    let r0: Vec<u64> = [c3, c2, b2, bt, b4, c4, c3]
+    let r1 = Vec.new<u64>(); let r2 = Vec.new<u64>(); let r3 = Vec.new<u64>()
+    for q in elbow { r1.push(d.pt(q.x, q.y, q.z, "@ UpperArm:.5|@ Forearm:.5")) }
+    for q in cuff { r2.push(d.pt(q.x, q.y, q.z, "@ Forearm")) }
+    for q in wrist { r3.push(d.pt(q.x, q.y, q.z, "@ Forearm:.5|@ Hand:.5")) }
+    r1.push(r1[0]); r2.push(r2[0]); r3.push(r3[0])
+    let s: Vec<f32> = [1.0, 22.0, 43.0, 64.0, 85.0, 106.0, 127.0]
+    d.strip(BODY, v(-1.0, 11.5, 56.5), r0, r1, s, s, [146.0, 142.0, 139.0, 138.0, 139.0, 142.0, 146.0], same(196.0, 7), 0.0)
+    d.strip(BODY, v(-1.5, 19.5, 49.0), r1, r2, s, s, same(196.0, 7), same(255.0, 7), 0.0)
+    d.strip(BODY, arm.mul(9.0).add(v(-1.1, 23.2, 45.6)), r2, r3, [132.0, 136.0, 140.0, 144.0, 148.0, 152.0, 156.0], [140.0, 141.0, 143.0, 144.0, 145.0, 147.0, 148.0], same(253.0, 7), same(236.0, 7), 0.0)
+    hand(mut d)
+
+    // skirt, from under the jumper
+    let p2 = d.pt(-0.8, 6.3, 40.2, "Pelvis"); let p3 = d.pt(-5.4, 3.0, 40.0, "Pelvis"); let p5 = d.pt(-6.0, 0.0, 40.0, "Pelvis")
+    let both = "@ Thigh:.5|^ Thigh:.5"; let one = "@ Thigh:.5|@ Calf:.5"
+    let q0 = d.pt(5.1, 0.0, 22.4, both); let q1 = d.pt(4.7, 4.4, 22.6, "@ Thigh:.42|@ Calf:.42|^ Thigh:.16"); let q2 = d.pt(-1.0, 8.4, 22.8, one); let q3 = d.pt(-6.6, 4.6, 22.6, one); let q5 = d.pt(-7.2, 0.0, 22.3, both)
+    let us: Vec<f32> = [130.0, 158.0, 190.0, 222.0, 254.0]
+    d.strip(BODY, v(-1.0, 0.0, 32.0), [g0, g1, p2, p3, p5], [q0, q1, q2, q3, q5], [130.0, 156.0, 188.0, 222.0, 254.0], us, same(140.0, 5), same(226.0, 5), 0.0)
+}
+
+/// A place on the hand: a along the fingers, b towards the thumb, c out of the back of the hand.
+priv fn on_hand(a: f32, b: f32, c: f32) -> bloodshot.V3 { v(-1.0, 24.1, 44.8).add(v(0.12, 0.84, -0.53).mul(a)).add(v(b, 0.0, 0.0)).add(v(0.0, 0.53, 0.85).mul(c)) }
+fn Doll.fan(mut d: Doll, mat: u64, core: bloodshot.V3, id: [u64], at: [bloodshot.UV3D], t: [u64], whole: f32) {
+    for i in 0..t.len / 3 { let x = t[i * 3]; let y = t[i * 3 + 1]; let z = t[i * 3 + 2]; d.tri(mat, core, id[x], id[y], id[z], at[x], at[y], at[z], whole) }
+}
+priv fn hand(mut d: Doll) {
+    let q: Vec<(f32, f32, f32, str)> = [
+        (-1.4, 1.1, 0.0, "@ Forearm:.5|@ Hand:.5"), (-1.4, 0.2, 0.9, "@ Forearm:.5|@ Hand:.5"), (-1.4, -1.3, 0.5, "@ Forearm:.5|@ Hand:.5"), (-1.4, -1.3, -0.6, "@ Forearm:.5|@ Hand:.5"), (-1.4, 0.3, -0.9, "@ Forearm:.5|@ Hand:.5")
+        (4.0, 1.7, 0.1, "@ Hand:.5|@ Finger1:.5"), (4.2, 0.4, 0.8, "@ Hand:.5|@ Finger1:.5"), (4.0, -2.2, 0.5, "@ Hand:.5|@ Finger2:.5"), (3.8, -2.5, -0.4, "@ Hand:.5|@ Finger2:.5"), (3.8, 0.2, -0.8, "@ Hand:.5|@ Finger1:.5")
+        (0.7, 1.5, 0.3, "@ Hand:.5|@ Finger0:.5"), (2.5, 1.8, 0.2, "@ Hand:.5|@ Finger0:.5"), (1.6, 1.3, -0.8, "@ Hand:.5|@ Finger0:.5")
+        (2.3, 2.7, -0.5, "@ Finger0:.5|@ Finger01:.5"), (3.2, 2.5, -0.7, "@ Finger0:.5|@ Finger01:.5"), (2.5, 2.4, -1.4, "@ Finger0:.5|@ Finger01:.5"), (4.0, 3.1, -1.6, "@ Finger01")
+        (6.0, 1.4, -0.2, "@ Finger1:.5|@ Finger11:.5"), (6.1, 0.4, 0.1, "@ Finger1:.5|@ Finger11:.5"), (5.8, 0.6, -1.2, "@ Finger1:.5|@ Finger11:.5"), (7.3, 0.7, -1.2, "@ Finger11")
+        (6.1, 0.2, 0.0, "@ Finger2:.5|@ Finger21:.5"), (5.9, -2.0, -0.1, "@ Finger2:.5|@ Finger21:.5"), (5.6, -2.2, -1.0, "@ Finger2:.5|@ Finger21:.5"), (5.7, 0.1, -1.4, "@ Finger2:.5|@ Finger21:.5")
+        (7.5, 0.0, -1.1, "@ Finger21"), (7.1, -1.7, -1.1, "@ Finger21"), (7.0, -0.9, -1.8, "@ Finger21")
+    ]
+    let id = Vec.new<u64>(); let at = Vec.new<bloodshot.UV3D>()
+    for i in 0..q.len() { let e = q[i]; let p = on_hand(e.0, e.1, e.2); id.push(d.pt(p.x, p.y, p.z, e.3)); at.push(uv(34.0 + e.1 * 8.0, 6.0 + (e.0 + 1.6) * 6.6)) }
+    d.fan(BODY, on_hand(1.4, -0.4, 0.0), id, at, [1, 6, 5, 1, 5, 11, 1, 11, 10, 1, 10, 0, 4, 0, 10, 4, 10, 12, 4, 12, 11, 4, 11, 5, 4, 5, 9, 1, 2, 7, 1, 7, 6, 2, 3, 8, 2, 8, 7, 3, 4, 9, 3, 9, 8], 0.0)
+    d.fan(BODY, on_hand(2.0, 2.3, -0.6), id, at, [10, 11, 14, 10, 14, 13, 11, 12, 15, 11, 15, 14, 12, 10, 13, 12, 13, 15, 13, 14, 16, 14, 15, 16, 15, 13, 16], 0.0)
+    d.fan(BODY, on_hand(5.4, 0.8, -0.4), id, at, [5, 6, 18, 5, 18, 17, 6, 9, 19, 6, 19, 18, 9, 5, 17, 9, 17, 19, 17, 18, 20, 18, 19, 20, 19, 17, 20], 0.0)
+    d.fan(BODY, on_hand(5.4, -1.0, -0.6), id, at, [6, 7, 22, 6, 22, 21, 7, 8, 23, 7, 23, 22, 8, 9, 24, 8, 24, 23, 9, 6, 21, 9, 21, 24, 21, 22, 26, 21, 26, 25, 22, 23, 27, 22, 27, 26, 23, 24, 27, 24, 25, 27, 24, 21, 25, 25, 26, 27], 0.0)
+}
+
+fn Doll.ring(mut d: Doll, x: f32, y: f32, z: f32, front: f32, wide: f32, tie: str) -> Vec<u64> {
+    let o = Vec.new<u64>()
+    for i in 0..5 { let a = std.f32.TAU * i.to_f32() / 5.0; o.push(d.pt(x + front * std.f32.cos(a), y + wide * std.f32.sin(a), z, tie)) }
+    o.push(o[0]); o
+}
+priv fn on_shoe(x: f32, z: f32) -> bloodshot.UV3D { uv(80.0 + (x + 6.0) * 8.0, 50.0 - z * 8.2) }
+priv fn leg(mut d: Doll) {
+    let r: Vec<Vec<u64>> = [
+        d.ring(-0.7, 3.8, 32.0, 2.5, 2.2, "@ Thigh"), d.ring(-1.1, 4.2, 24.6, 2.2, 1.95, "@ Thigh:.77|@ Calf:.23"), d.ring(-1.3, 4.3, 21.6, 2.0, 1.85, "@ Thigh:.23|@ Calf:.77")
+        d.ring(-2.2, 4.6, 14.6, 2.0, 2.05, "@ Calf"), d.ring(-2.8, 5.0, 4.9, 1.6, 1.5, "@ Calf:.5|@ Foot:.5")
+    ]
+    let u: Vec<f32> = [194.0, 206.0, 218.0, 230.0, 242.0, 254.0]; let w: Vec<f32> = [4.0, 38.0, 52.0, 84.0, 128.0]; let x: Vec<f32> = [-0.9, -1.2, -1.8, -2.5]
+    for i in 0..4 { d.strip(BODY, v(x[i], 4.3, 32.0 - 7.0 * i.to_f32()), r[i], r[i + 1], u, u, same(w[i], 6), same(w[i + 1], 6), 0.0) }
+    // shoe
+    let q: Vec<(f32, f32, f32, str)> = [
+        (-5.7, 5.0, 0.0, "@ Foot"), (-4.7, 6.8, 0.0, "@ Foot"), (-1.2, 7.1, 0.0, "@ Foot"), (1.8, 7.9, 0.0, "@ Foot:.5|@ Toe0:.5"), (5.4, 7.3, 0.0, "@ Toe0"), (6.8, 5.6, 0.0, "@ Toe0"), (5.6, 3.8, 0.0, "@ Toe0"), (1.8, 2.9, 0.0, "@ Foot:.5|@ Toe0:.5"), (-1.2, 3.1, 0.0, "@ Foot"), (-4.7, 3.3, 0.0, "@ Foot")
+        (1.4, 5.3, 3.3, "@ Foot:.5|@ Toe0:.5"), (4.9, 5.5, 2.1, "@ Toe0"), (2.2, 7.3, 1.9, "@ Foot:.5|@ Toe0:.5"), (2.2, 3.5, 1.9, "@ Foot:.5|@ Toe0:.5")
+    ]
+    let id = Vec.new<u64>(); let at = Vec.new<bloodshot.UV3D>()
+    for i in 0..q.len() { let e = q[i]; id.push(d.pt(e.0, e.1, e.2, e.3)); at.push(on_shoe(e.0, e.2)) }
+    for i in 0..5 { id.push(r[4][i]); at.push(on_shoe(d.pts[r[4][i]].at.x, 4.9)) }
+    let t: Vec<u64> = [16, 1, 0, 16, 0, 17, 17, 0, 9, 15, 2, 1, 15, 1, 16, 15, 12, 2, 12, 3, 2, 12, 4, 3, 12, 11, 4, 11, 5, 4, 14, 15, 10, 15, 12, 10, 10, 12, 11,
+        18, 9, 8, 18, 17, 9, 18, 8, 13, 13, 8, 7, 13, 7, 6, 13, 6, 11, 11, 6, 5, 14, 10, 18, 18, 10, 13, 10, 11, 13]
+    let k = v(-0.5, 5.2, 1.3)
+    d.fan(BODY, k, id, at, t, 0.0)
+    let s = uv(100.0, 54.0)
+    for i in 1..9 { d.tri(BODY, k, id[0], id[i], id[i + 1], s, s, s, 0.0) }
+}
+
+priv const MID: f32 = 84.0
+priv fn face_uv(p: bloodshot.V3) -> bloodshot.UV3D { uv(MID + 78.0 * std.f32.atan2(p.y, p.x + 1.0), 256.0 - 12.0 * (p.z - 64.0)) }
+
+priv fn face(mut d: Doll) {
+    let h = "Head"
+    let q: Vec<(f32, f32, f32, str)> = [
+        (5.0, 0.0, 77.2, "Head"), (4.5, 2.7, 76.9, "Head"), (3.1, 5.0, 75.6, "Head")                                                         // 0 hairline
+        (5.95, 0.0, 74.8, "Head"), (5.45, 2.5, 74.6, "Head")                                                                              // 3 forehead
+        (5.85, 0.95, 72.5, "brow_~_3"), (5.3, 2.7, 72.6, "brow_~_2"), (4.4, 3.8, 71.9, "brow_~_1"), (5.9, 0.0, 72.3, "Head")       // 5 brow
+        (5.7, 0.0, 71.1, "Head"), (5.1, 0.95, 70.95, "Head"), (5.15, 2.2, 71.6, "eye_~_top_1"), (4.4, 3.35, 71.2, "Head"), (4.85, 2.2, 70.4, "eye_~_bot_1"), (5.02, 2.2, 71.0, "Head") // 9 eye
+        (6.0, 0.0, 70.0, "Head"), (6.5, 0.0, 69.25, "Head"), (6.0, 0.0, 68.8, "Head"), (5.55, 0.65, 69.05, "Head"), (5.45, 0.6, 70.1, "Head")          // 15 nose
+        (5.0, 3.3, 69.2, "Head:.9|jaw_bone:.1"), (3.4, 4.75, 70.0, "Head")                                                         // 20 cheek
+        (5.8, 0.0, 68.05, "upperlip_0"), (5.45, 0.7, 68.1, "upperlip_0"), (4.75, 1.5, 67.62, "jaw_bone:.33|#corner_0:.67"), (5.55, 0.0, 67.74, "upperlip_0") // 22 mouth
+        (5.5, 0.0, 67.7, "jaw_bone"), (5.6, 0.0, 67.1, "jaw_bone"), (5.25, 0.75, 67.15, "jaw_bone")
+        (5.2, 0.0, 66.75, "jaw_bone"), (5.2, 0.0, 66.05, "jaw_bone"), (4.6, 1.2, 66.1, "jaw_bone"), (3.4, 0.0, 66.2, "jaw_bone")                            // 29 chin
+        (3.7, 2.9, 67.0, "jaw_bone"), (1.8, 4.2, 67.9, "Head:.67|jaw_bone:.33"), (0.5, 4.4, 69.6, "Head"), (2.3, 5.2, 72.8, "Head"), (0.3, 4.6, 71.2, "Head")  // 33 jaw
+        (0.3, 1.45, 66.1, "Head"), (-0.6, 3.2, 67.4, "Head")                                                                             // 38 below
+    ]
+    let id = Vec.new<u64>(); let at = Vec.new<bloodshot.UV3D>()
+    for i in 0..q.len() {
+        let e = q[i]; let ajar = if i >= 26 && i <= 33 { 0.42f32 } else { 0.0f32 } // at rest every mouth in the game is a little open; its movements close it
+        id.push(d.pt(e.0, e.1, e.2 - ajar, e.3)); at.push(face_uv(v(e.0, e.1, e.2)))
+    }
+    let t: Vec<u64> = [0, 1, 4, 0, 4, 3, 1, 2, 4, 4, 2, 7, 4, 7, 6, 4, 6, 5, 3, 4, 5, 3, 5, 8
+        8, 5, 10, 8, 10, 9, 5, 6, 11, 5, 11, 10, 6, 7, 12, 6, 12, 11, 10, 11, 14, 11, 12, 14, 12, 13, 14, 13, 10, 14
+        2, 36, 7, 7, 36, 21, 7, 21, 12, 9, 10, 19, 9, 19, 15, 15, 19, 18, 15, 18, 16, 16, 18, 17
+        10, 13, 19, 19, 13, 18, 13, 20, 18, 13, 12, 20, 12, 21, 20, 17, 18, 23, 17, 23, 22, 18, 20, 24, 18, 24, 23
+        22, 23, 25, 23, 24, 25, 26, 24, 28, 26, 28, 27, 27, 28, 29, 28, 31, 29, 28, 24, 33, 28, 33, 31, 29, 31, 30, 24, 20, 33, 20, 34, 33, 20, 21, 34, 21, 35, 34, 21, 37, 35, 21, 36, 37
+        30, 31, 32, 31, 33, 32, 33, 38, 32, 33, 34, 38, 34, 39, 38, 34, 35, 39]
+    let k = v(0.0, 0.0, 70.5)
+    d.fan(HEAD, k, id, at, t, 2.0 * MID)
+    d.tri(HEAD, k, id[25], id[24], id[26], uv(44.0, 6.0), uv(58.0, 12.0), uv(44.0, 18.0), 88.0) // teeth and dark between the lips
+    // neck
+    let n = "Spine2:.5|Neck:.5"
+    let l0 = d.pt(1.2, 0.0, 62.2, n); let l1 = d.pt(0.1, 1.8, 62.6, n); let l2 = d.pt(-2.6, 1.8, 63.2, n)
+    let m0 = d.pt(1.5, 0.0, 65.4, "Head"); let m2 = d.pt(-2.6, 1.9, 66.6, "Head")
+    d.strip(BODY, v(-1.0, 0.0, 64.0), [m0, id[38], m2], [l0, l1, l2], [36.0, 58.0, 76.0], [36.0, 58.0, 76.0], same(70.0, 3), same(96.0, 3), 72.0)
+    d.tri(HEAD, k, id[32], id[38], m0, at[32], at[38], face_uv(v(1.5, 0.0, 65.0)), 2.0 * MID)
+}
+
+fn Doll.lock(mut d: Doll, list: [(f32, f32, f32, str)]) -> Vec<u64> { let o = Vec.new<u64>(); for e in list { o.push(d.pt(e.0, e.1, e.2, e.3)) }; o }
+
+fn Doll.find(d: Doll, x: f32, y: f32, z: f32) -> u64 {
+    let best = 0u64; let near = 1.0e9f32
+    for i in 0..d.pts.len() { let e = d.pts[i].at.sub(v(x, y, z)); let q = e.dot(e); if q < near { near = q; best = i } }
+    best
+}
+/// Her hair is part of her head, as with everyone here: it begins at the very points where the face ends. In front it is painted in
+/// one picture with the face; from the temples it falls, on her right over the robe, on her left behind the shoulder.
+priv fn hair(mut d: Doll) {
+    let k = v(-1.0, 0.0, 72.0); let h = "Head"
+    let apex = d.pt(-0.6, 0.0, 80.9, h); let crown = d.pt(3.3, 0.0, 79.6, h); let r0 = d.pt(-5.2, 0.0, 79.3, h); let k0 = d.pt(-8.0, 0.0, 76.0, "Head:.5|Bone01:.5")
+    let back: Vec<u64> = [k0, d.pt(-9.3, 0.0, 72.0, "Bone01:.5|Bone02:.5"), d.pt(-10.3, 0.0, 67.0, "Bone02:.5|Bone03:.5"), d.pt(-11.8, 0.0, 61.0, "Bone03:.5|Bone04:.5"), d.pt(-12.9, 0.0, 54.0, "Bone04"), d.pt(-13.2, 0.0, 46.4, "Bone04")]
+    let vs: Vec<f32> = [44.0, 72.0, 106.0, 146.0, 196.0, 254.0]
+    for m in [1.0f32, -1.0f32] {
+        let left = m > 0.0
+        let p = if left { "bip01 Ponytail2:.5|bip01 Ponytail21:.5" } else { "bip01 Ponytail1:.5|bip01 Ponytail11:.5" }
+        let r1 = d.pt(-4.3, 3.1*m, 79.2, h); let r2 = d.pt(-2.1, 4.7*m, 79.0, h); let r3 = d.pt(0.5, 4.8*m, 78.8, h); let r4 = d.pt(2.8, 2.9*m, 79.2, h)
+        let a0 = d.find(5.0, 0.0, 77.2); let a1 = d.find(4.5, 2.7*m, 76.9); let a2 = d.find(3.1, 5.0*m, 75.6)
+        let e1 = d.find(2.3, 5.2*m, 72.8); let e2 = d.find(3.4, 4.75*m, 70.0); let e3 = d.find(1.8, 4.2*m, 67.9)
+        // the crown, above the brow in the face's own picture
+        for t in [[apex, crown, r4], [crown, a0, a1], [crown, a1, r4], [r4, a1, a2]] { d.tri(HEAD, k, t[0], t[1], t[2], face_uv(d.pts[t[0]].at), face_uv(d.pts[t[1]].at), face_uv(d.pts[t[2]].at), 0.0) }
+        d.strip(HEAD, k, [apex, apex, apex, apex, apex], [r0, r1, r2, r3, r4], [172.0, 190.0, 210.0, 230.0, 246.0], [172.0, 190.0, 210.0, 230.0, 246.0], same(4.0, 5), same(20.0, 5), 0.0)
+        // columns that fall: behind, over the ear, and along the face
+        let c1: Vec<u64> = [d.pt(-6.8, 4.1*m, 76.0, "Head:.5|Bone01:.5"), d.pt(-8.0, 4.4*m, 72.0, "Head:.5|Bone02:.5"), d.pt(-9.0, 4.7*m, 67.0, "Bone02:.5|Bone03:.5"), d.pt(-10.1, 4.9*m, 61.0, "Bone03:.5|Bone04:.5"), d.pt(-11.7, 4.6*m, 54.0, "Bone04"), d.pt(-12.0, 3.2*m, 48.6, "Bone04")]
+        let c2: Vec<u64> = [d.pt(-3.6, 6.3*m, 76.0, h), d.pt(-4.4, 7.0*m, 72.0, h), d.pt(-4.9, 7.5*m, 67.0, "Head:.5|Bone03:.5"), d.pt(-6.1, 7.9*m, 61.4, "Head:.33|Bone03:.33|Bone04:.34"), d.pt(-9.2, 7.6*m, 54.6, "Bone04:.7|Spine2:.3"), d.pt(-10.2, 6.0*m, 47.2, "Bone04:.6|Spine2:.4")]
+        let c3: Vec<u64> = [d.pt(-0.1, 6.7*m, 75.8, h), d.pt(0.0, 7.4*m, 72.0, h), d.pt(0.1, 7.9*m, 67.4, p)]
+        let c4: Vec<u64> = [d.pt(1.9, 6.0*m, 75.8, h), d.pt(2.5, 6.5*m, 72.2, h), d.pt(2.9, 6.3*m, 68.0, p)]
+        let c5: Vec<u64> = [a2, e1, e2, e3]
+        if left {
+            c3.push(d.pt(-1.2, 8.9, 64.8, "Head:.4|Spine2:.6"))
+            c4.push(d.pt(3.0, 6.5, 62.0, "bip01 Ponytail21")); c5.push(d.pt(2.9, 5.0, 65.4, "bip01 Ponytail21"))
+        } else {
+            c3.push(d.pt(1.3, -9.4, 63.0, "bip01 Ponytail11:.5|Spine2:.5")); c3.push(d.pt(3.6, -8.8, 56.6, "bip01 Ponytail11:.2|Spine2:.8")); c3.push(d.pt(4.8, -6.8, 50.2, "Spine1:.5|Spine2:.5"))
+            c4.push(d.pt(4.2, -6.9, 62.2, "bip01 Ponytail11:.5|Spine2:.5")); c4.push(d.pt(5.6, -6.3, 55.8, "bip01 Ponytail11:.2|Spine2:.8")); c4.push(d.pt(5.9, -5.8, 46.8, "Spine1:.5|Spine2:.5"))
+            c5.push(d.pt(4.2, -4.7, 63.0, "bip01 Ponytail11:.5|Spine2:.5")); c5.push(d.pt(6.0, -4.1, 56.6, "bip01 Ponytail11:.2|Spine2:.8")); c5.push(d.pt(6.2, -4.8, 50.6, "Spine1:.5|Spine2:.5"))
+        }
+        let u: Vec<f32> = [172.0, 190.0, 210.0, 230.0, 243.0, 254.0]
+        d.strip(HEAD, k, [r0, r1, r2, r3, r4, r4], [k0, c1[0], c2[0], c3[0], c4[0], a2], [172.0, 190.0, 210.0, 230.0, 246.0, 250.0], u, same(20.0, 6), same(44.0, 6), 0.0)
+        let cs: Vec<Vec<u64>> = [back.clone(), c1.clone(), c2.clone(), c3.clone(), c4.clone()]
+        for c in 0..4 {
+            let n = if cs[c].len() < cs[c + 1].len() { cs[c].len() } else { cs[c + 1].len() }
+            for i in 0..n - 1 { if !(c == 2 && i > 2) || left {
+                let z = d.pts[cs[c][i]].at.z; let front = !left && c == 3 && i > 1
+                d.strip(HEAD, v(if front { 1.0 } else { -2.0 }, if front { -4.0 } else { 0.0 }, z - 2.0), [cs[c][i], cs[c + 1][i]], [cs[c][i + 1], cs[c + 1][i + 1]], [u[c], u[c + 1]], [u[c], u[c + 1]], same(vs[i], 2), same(vs[i + 1], 2), 0.0)
+            } }
+        }
+        // along the face: four points of its edge against three of the lock
+        let g = v(0.0, 0.0, 70.0)
+        d.fan(HEAD, g, [c4[0], c4[1], c4[2], a2, e1, e2, e3], [uv(243.0, 44.0), uv(243.0, 72.0), uv(243.0, 106.0), uv(254.0, 44.0), uv(254.0, 68.0), uv(254.0, 88.0), uv(254.0, 108.0)], [0, 1, 3, 1, 4, 3, 1, 5, 4, 1, 2, 5, 2, 6, 5], 0.0)
+        for i in 2..c4.len() - 1 { d.strip(HEAD, v(if left { 0.0 } else { 1.0 }, if left { 0.0 } else { -4.0 }, d.pts[c4[i]].at.z - 2.0), [c4[i], c5[i + 1]], [c4[i + 1], c5[i + 2]], [243.0, 254.0], [243.0, 254.0], same(vs[i], 2), same(vs[i + 1], 2), 0.0) }
+    }
+}
+
+priv fn girl() -> Doll {
+    let d = Doll {}
+    robe(mut d); leg(mut d); face(mut d)
+    d.mirror()
+    hair(mut d)
+    d
+}
+
+// --- her paintings: brushes on a canvas four times as large, then shrunk ---
+
+priv const K: f32 = 4.0
+priv fn step(a: f32, b: f32, x: f32) -> f32 { let t = std.f32.clamp((x - a) / (b - a), 0.0, 1.0); t * t * (3.0 - 2.0 * t) }
+/// The same accident each time.
+priv fn luck(i: u64, salt: u64) -> f32 { let q = std.f32.sin((i * 12 + 1).to_f32() * 12.9898 + salt.to_f32() * 78.233) * 43758.547; q - std.f32.floor(q) }
+priv fn mix(a: bloodshot.V3, b: bloodshot.V3, t: f32) -> bloodshot.V3 { a.mul(1.0 - t).add(b.mul(t)) }
+
+priv struct Art { c: bloodshot.Color2D }
+priv fn Art.new(col: bloodshot.V3) -> Art { Art { c: bloodshot.Color2D.fill(1024u32, 1024u32, bloodshot.Rgba2D { r: col.x, g: col.y, b: col.z, a: 1.0 }) } }
+@inline
+fn Art.put(mut s: Art, i: u64, col: bloodshot.V3, t: f32) {
+    s.c.r[i] = s.c.r[i] + (col.x - s.c.r[i]) * t
+    s.c.g[i] = s.c.g[i] + (col.y - s.c.g[i]) * t
+    s.c.b[i] = s.c.b[i] + (col.z - s.c.b[i]) * t
+}
+priv fn low(x: f32) -> u64 { std.f32.clamp(std.f32.floor(x), 0.0, 1024.0).to_u64() }
+priv fn high(x: f32) -> u64 { std.f32.clamp(std.f32.ceil(x), 0.0, 1024.0).to_u64() }
+/// A round touch of the brush. `soft` 0 is a hard edge, 1 fades from the middle.
+fn Art.dab(mut s: Art, x0: f32, y0: f32, rx0: f32, ry0: f32, turn: f32, soft: f32, col: bloodshot.V3, op: f32) {
+    let cx = x0 * K; let cy = y0 * K; let rx = rx0 * K; let ry = ry0 * K; let r = std.f32.max(rx, ry) + 1.0
+    let ca = std.f32.cos(turn); let sa = std.f32.sin(turn)
+    for y in low(cy - r)..high(cy + r) {
+        for x in low(cx - r)..high(cx + r) {
+            let dx = x.to_f32() + 0.5 - cx; let dy = y.to_f32() + 0.5 - cy
+            let lx = (dx * ca + dy * sa) / rx; let ly = (dy * ca - dx * sa) / ry
+            let q = 1.0 - step(1.0 - soft - 0.001, 1.0, std.f32.sqrt(lx * lx + ly * ly))
+            if q > 0.0 { s.put(y * 1024 + x, col, q * op) }
+        }
+    }
+}
+/// The bend a hand would give a line through these points.
+priv fn bend(pts: [bloodshot.V3]) -> Vec<bloodshot.V3> {
+    let o = Vec.new<bloodshot.V3>(); let n = pts.len
+    for i in 0..n - 1 {
+        let a = pts[if i > 0 { i - 1 } else { 0 }]; let b = pts[i]; let c = pts[i + 1]; let e = pts[if i + 2 < n { i + 2 } else { n - 1 }]
+        for k in 0..6 {
+            let t = k.to_f32() / 6.0; let u = t * t; let w = u * t
+            o.push(b.mul(2.0).add(c.sub(a).mul(t)).add(a.mul(2.0).sub(b.mul(5.0)).add(c.mul(4.0)).sub(e).mul(u)).add(b.mul(3.0).sub(a).sub(c.mul(3.0)).add(e).mul(w)).mul(0.5))
+        }
+    }
+    o.push(pts[n - 1]); o
+}
+/// A stroke through points (x, y, half width).
+fn Art.line(mut s: Art, knots: [bloodshot.V3], soft: f32, col: bloodshot.V3, op: f32) {
+    let bent = bend(knots); let pts = bent.view_of()
+    let x0 = 9999.0f32; let y0 = 9999.0f32; let x1 = -9999.0f32; let y1 = -9999.0f32
+    for p in pts {
+        let w = p.z * K + 1.0
+        x0 = std.f32.min(x0, p.x * K - w); y0 = std.f32.min(y0, p.y * K - w); x1 = std.f32.max(x1, p.x * K + w); y1 = std.f32.max(y1, p.y * K + w)
+    }
+    for y in low(y0)..high(y1) {
+        for x in low(x0)..high(x1) {
+            let best = 9.0f32; let px = (x.to_f32() + 0.5) / K; let py = (y.to_f32() + 0.5) / K
+            for i in 0..pts.len - 1 {
+                let a = pts[i]; let b = pts[i + 1]; let ex = b.x - a.x; let ey = b.y - a.y
+                let t = std.f32.clamp(((px - a.x) * ex + (py - a.y) * ey) / (ex * ex + ey * ey + 0.00001), 0.0, 1.0)
+                let qx = px - a.x - ex * t; let qy = py - a.y - ey * t; let w = std.f32.max(a.z + (b.z - a.z) * t, 0.0001)
+                let e = std.f32.sqrt(qx * qx + qy * qy) / w
+                if e < best { best = e }
+            }
+            if best < 1.0 { s.put(y * 1024 + x, col, (1.0 - step(1.0 - soft - 0.001, 1.0, best)) * op) }
+        }
+    }
+}
+/// A filled outline with an edge `edge` points soft.
+fn Art.fill(mut s: Art, pts: [bloodshot.V3], edge: f32, col: bloodshot.V3, op: f32) {
+    let x0 = 9999.0f32; let y0 = 9999.0f32; let x1 = -9999.0f32; let y1 = -9999.0f32
+    for p in pts { x0 = std.f32.min(x0, p.x); y0 = std.f32.min(y0, p.y); x1 = std.f32.max(x1, p.x); y1 = std.f32.max(y1, p.y) }
+    for y in low((y0 - edge) * K)..high((y1 + edge) * K) {
+        for x in low((x0 - edge) * K)..high((x1 + edge) * K) {
+            let px = (x.to_f32() + 0.5) / K; let py = (y.to_f32() + 0.5) / K; let near = 9999.0f32; let inside = false
+            for i in 0..pts.len {
+                let a = pts[i]; let b = pts[(i + 1) % pts.len]; let ex = b.x - a.x; let ey = b.y - a.y
+                let t = std.f32.clamp(((px - a.x) * ex + (py - a.y) * ey) / (ex * ex + ey * ey + 0.00001), 0.0, 1.0)
+                let qx = px - a.x - ex * t; let qy = py - a.y - ey * t
+                near = std.f32.min(near, qx * qx + qy * qy)
+                if (a.y > py) != (b.y > py) && px < a.x + (py - a.y) / (b.y - a.y) * ex { inside = !inside }
+            }
+            let e = std.f32.sqrt(near); let q = step(-edge, edge, if inside { e } else { -e })
+            if q > 0.0 { s.put(y * 1024 + x, col, q * op) }
+        }
+    }
+}
+fn Art.rect(mut s: Art, x0: f32, y0: f32, x1: f32, y1: f32, col: bloodshot.V3, op: f32) {
+    for y in low(y0 * K)..high(y1 * K) { for x in low(x0 * K)..high(x1 * K) { s.put(y * 1024 + x, col, op) } }
+}
+/// Uneven light, as in a photograph that was made small.
+fn Art.grain(mut s: Art, x0: f32, y0: f32, x1: f32, y1: f32, freq: u32, amount: f32, seed: u32) {
+    let n = bloodshot.fbm_tile(1024u32, 1024u32, freq, 3u32, seed)
+    let mean = 0.0f32
+    for q in n.data { mean = mean + q / 1048576.0 }
+    for y in low(y0 * K)..high(y1 * K) {
+        for x in low(x0 * K)..high(x1 * K) {
+            let i = y * 1024 + x; let f = 1.0 + (n.data[i] - mean) * amount
+            s.c.r[i] = std.f32.clamp(s.c.r[i] * f, 0.0, 1.0); s.c.g[i] = std.f32.clamp(s.c.g[i] * f, 0.0, 1.0); s.c.b[i] = std.f32.clamp(s.c.b[i] * f, 0.0, 1.0)
+        }
+    }
+}
+/// Out of focus, by `sigma` points, inside a rectangle.
+fn Art.soften(mut s: Art, x0: f32, y0: f32, x1: f32, y1: f32, sigma: f32) {
+    let b = s.c.blur_gaussian(sigma * K, .Clamp)
+    for y in low(y0 * K)..high(y1 * K) { for x in low(x0 * K)..high(x1 * K) { let i = y * 1024 + x; s.c.r[i] = b.r[i]; s.c.g[i] = b.g[i]; s.c.b[i] = b.b[i] } }
+}
+fn Art.done(s: Art) -> Vec<u8> { s.c.resize(256u32, 256u32, .Area, .Clamp).clamp(0.0, 1.0).to_linear_rgba8() }
+
+priv fn cloth() -> bloodshot.V3 { rgb(17.0, 28.0, 30.0) }
+priv fn lit() -> bloodshot.V3 { rgb(46.0, 60.0, 62.0) }
+priv fn deep() -> bloodshot.V3 { rgb(0.0, 3.0, 4.0) }
+priv fn green() -> bloodshot.V3 { rgb(21.0, 84.0, 48.0) }
+priv fn skin() -> bloodshot.V3 { rgb(253.0, 207.0, 183.0) }
+priv fn wool() -> bloodshot.V3 { rgb(90.0, 91.0, 97.0) }
+
+/// A fold: light on one side, shadow on the other.
+fn Art.fold(mut s: Art, pts: [bloodshot.V3], op: f32) {
+    let dark = Vec.new<bloodshot.V3>(); let light = Vec.new<bloodshot.V3>()
+    for p in pts { dark.push(v(p.x + p.z * 0.7, p.y + p.z * 0.35, p.z * 1.15)); light.push(v(p.x - p.z * 0.6, p.y - p.z * 0.35, p.z * 1.05)) }
+    s.line(dark, 0.95, deep(), op); s.line(light, 0.95, lit(), op * 0.75)
+}
+
+priv fn opp(m: f32, x: f32) -> f32 { if m > 0.5 { 256.0 - x } else { x } }
+
+priv fn paint_robe() -> Vec<u8> {
+    let s = Art.new(cloth())
+    // long folds from the waist to the hem
+    for i in 0..17 {
+        let x = 28.0 + 200.0 * (i.to_f32() + 0.2 + 0.6 * luck(i, 1)) / 17.0; let top = 84.0 + 60.0 * luck(i, 2); let w = 3.4 + 4.2 * luck(i, 3); let d = (luck(i, 4) - 0.5) * 12.0
+        s.fold([v(x + d, top, 0.6), v(x + d * 0.5, top + 44.0, w), v(x, 206.0, w * 1.2), v(x - d * 0.3, 260.0, w * 1.1)], 0.55 + 0.3 * luck(i, 5))
+    }
+    for i in 0..12 { let x = 30.0 + 196.0 * luck(i, 14); s.line([v(x, 130.0 + 40.0 * luck(i, 15), 0.6), v(x + 2.0, 210.0, 1.8), v(x + 1.0, 258.0, 1.6)], 1.0, lit(), 0.45) }
+    // the back hangs in bows from the shoulders
+    for i in 0..7 {
+        let q = i.to_f32(); let y = 34.0 + q * 11.5; let r = 24.0 + q * 4.0; let w = 3.2 + 1.8 * luck(i, 7); let t = (luck(i, 8) - 0.5) * 10.0
+        s.fold([v(128.0 - r, y - 15.0 - q, 0.6), v(128.0 - r * 0.55 + t, y + 1.0, w), v(128.0 + t, y + 8.0, w * 1.2), v(128.0 + r * 0.55 + t, y + 1.0, w), v(128.0 + r, y - 15.0 - q, 0.6)], 0.8 - 0.05 * q)
+    }
+    // sides and front edges
+    for i in 0..5 {
+        let q = i.to_f32() * 1.7
+        for m in [0.0f32, 1.0f32] {
+            s.fold([v(opp(m, 62.0 + q * 2.0), 14.0 + q * 9.0, 0.8), v(opp(m, 50.0 + q), 27.0 + q * 10.0, 3.4), v(opp(m, 36.0 + q * 1.4), 46.0 + q * 11.0, 0.9)], 0.6)
+        }
+    }
+    for x in [30.5f32, 225.5f32] { s.line([v(x, 14.0, 1.4), v(x, 120.0, 1.7), v(x, 256.0, 2.0)], 0.9, lit(), 0.5) }
+    for x in [34.5f32, 221.5f32] { s.line([v(x, 14.0, 1.2), v(x, 120.0, 1.8), v(x, 256.0, 2.4)], 0.9, deep(), 0.6) }
+    s.grain(0.0, 0.0, 256.0, 256.0, 20u32, 0.7, 5u32)
+    // hood: a green edge around a dark opening
+    s.fill([v(98.0, 0.0, 0.0), v(100.0, 14.0, 0.0), v(110.0, 29.0, 0.0), v(128.0, 35.0, 0.0), v(146.0, 29.0, 0.0), v(156.0, 14.0, 0.0), v(158.0, 0.0, 0.0)], 1.0, rgb(8.0, 18.0, 20.0), 0.8)
+    s.line([v(97.5, 0.0, 2.6), v(100.0, 14.0, 2.7), v(110.0, 29.0, 2.8), v(128.0, 35.5, 3.0), v(146.0, 29.0, 2.8), v(156.0, 14.0, 2.7), v(158.5, 0.0, 2.6)], 0.25, green(), 1.0)
+    s.line([v(99.0, 0.0, 0.7), v(101.6, 13.0, 0.7), v(111.4, 27.0, 0.8), v(128.0, 33.2, 0.8), v(144.6, 27.0, 0.8), v(154.4, 13.0, 0.7), v(157.0, 0.0, 0.7)], 0.9, rgb(48.0, 122.0, 78.0), 0.7)
+    // green lining that shows along the collar, and the hem
+    for m in [0.0f32, 1.0f32] {
+        s.line([v(opp(m, 21.0), 0.0, 3.4), v(opp(m, 26.0), 12.0, 3.0), v(opp(m, 28.6), 24.0, 2.0), v(opp(m, 28.6), 40.0, 1.2), v(opp(m, 28.2), 60.0, 0.6)], 0.3, green(), 1.0)
+    }
+    s.rect(0.0, 247.0, 256.0, 256.0, green(), 1.0)
+    for i in 0..40 { let x = 6.4 * i.to_f32() + 3.0 * luck(i, 9); s.line([v(x, 247.0, 1.6), v(x, 256.0, 1.6)], 0.9, if i % 2 == 0 { rgb(12.0, 60.0, 34.0) } else { rgb(34.0, 104.0, 62.0) }, 0.5) }
+    s.line([v(0.0, 246.6, 0.9), v(256.0, 246.6, 0.9)], 0.9, deep(), 0.7)
+
+    // jumper, collar and tie, seen where the robe is open
+    for m in [0.0f32, 1.0f32] {
+        s.fill([v(opp(m, -2.0), 0.0, 0.0), v(opp(m, 17.0), 0.0, 0.0), v(opp(m, 23.5), 14.0, 0.0), v(opp(m, 26.6), 30.0, 0.0), v(opp(m, 27.0), 112.0, 0.0), v(opp(m, -2.0), 112.0, 0.0)], 0.5, wool(), 1.0)
+        s.dab(opp(m, 4.0), 62.0, 17.0, 44.0, 0.0, 1.0, rgb(118.0, 119.0, 125.0), 0.5)
+        s.line([v(opp(m, 26.0), 14.0, 3.4), v(opp(m, 26.0), 112.0, 5.0)], 1.0, rgb(30.0, 32.0, 38.0), 0.85)
+        for i in 0..11 { let x = 1.3 + 2.6 * i.to_f32(); s.line([v(opp(m, x), 30.0, 0.75), v(opp(m, x), 104.0, 0.75)], 0.9, rgb(58.0, 59.0, 65.0), 0.75); s.line([v(opp(m, x + 1.3), 30.0, 0.6), v(opp(m, x + 1.3), 104.0, 0.6)], 1.0, rgb(130.0, 131.0, 137.0), 0.4) }
+        s.rect(if m > 0.5 { 229.0 } else { 0.0 }, 102.5, if m > 0.5 { 256.0 } else { 27.0 }, 112.0, rgb(78.0, 79.0, 85.0), 1.0)
+        for i in 0..10 { let x = 1.4 + 2.8 * i.to_f32(); s.line([v(opp(m, x), 103.0, 0.7), v(opp(m, x), 112.0, 0.7)], 0.6, rgb(118.0, 119.0, 125.0), 0.6) }
+        s.line([v(opp(m, 0.0), 104.6, 0.9), v(opp(m, 27.0), 104.6, 0.9)], 0.3, green(), 1.0)
+        // shirt in the V, its edge knitted green
+        s.fill([v(opp(m, -2.0), 0.0, 0.0), v(opp(m, 16.0), 0.0, 0.0), v(opp(m, 16.5), 10.0, 0.0), v(opp(m, 0.0), 39.0, 0.0), v(opp(m, -2.0), 39.0, 0.0)], 0.4, rgb(206.0, 208.0, 214.0), 1.0)
+        s.line([v(opp(m, 17.6), 8.0, 1.5), v(opp(m, 9.0), 24.5, 1.6), v(opp(m, -0.6), 41.0, 1.6)], 0.25, green(), 1.0)
+        s.line([v(opp(m, 19.8), 10.0, 0.7), v(opp(m, 11.0), 26.5, 0.7), v(opp(m, 1.0), 44.0, 0.7)], 0.5, rgb(170.0, 174.0, 178.0), 0.9)
+    }
+    // tie: green with silver
+    for m in [0.0f32, 1.0f32] {
+        let x = if m > 0.5 { 256.0f32 } else { 0.0f32 }
+        s.fill([v(x - 3.6, 13.0, 0.0), v(x + 3.6, 13.0, 0.0), v(x + 5.4, 42.0, 0.0), v(x - 5.4, 42.0, 0.0)], 0.35, rgb(20.0, 78.0, 46.0), 1.0)
+        for i in 0..5 { let y = 17.5 + 6.2 * i.to_f32(); s.line([v(x - 6.0, y + 2.6, 0.75), v(x + 6.0, y - 2.6, 0.75)], 0.3, rgb(178.0, 186.0, 186.0), 1.0) }
+        s.fill([v(x - 4.6, 7.0, 0.0), v(x + 4.6, 7.0, 0.0), v(x + 3.2, 14.5, 0.0), v(x - 3.2, 14.5, 0.0)], 0.35, rgb(26.0, 92.0, 55.0), 1.0)
+        s.line([v(x - 4.0, 12.0, 0.7), v(x + 4.0, 9.0, 0.7)], 0.3, rgb(178.0, 186.0, 186.0), 1.0)
+        s.line([v(x - 3.4, 15.0, 0.6), v(x + 3.4, 15.0, 0.6)], 0.7, deep(), 0.7)
+    }
+    // wool again where the tie goes under it
+    for m in [0.0f32, 1.0f32] {
+        let x = if m > 0.5 { 256.0f32 } else { 0.0f32 }
+        s.fill([v(x - 7.0, 30.6, 0.0), v(x, 42.4, 0.0), v(x + 7.0, 30.6, 0.0), v(x + 9.0, 46.0, 0.0), v(x - 9.0, 46.0, 0.0)], 0.3, rgb(100.0, 101.0, 107.0), 1.0)
+        s.line([v(x - 8.0, 28.2, 1.5), v(x, 41.0, 1.6), v(x + 8.0, 28.2, 1.5)], 0.25, green(), 1.0)
+        // points of the collar
+        for q in [-1.0f32, 1.0f32] {
+            s.fill([v(x + q * 1.4, 2.0, 0.0), v(x + q * 14.5, -1.0, 0.0), v(x + q * 15.6, 8.0, 0.0), v(x + q * 9.0, 19.5, 0.0), v(x + q * 2.4, 9.0, 0.0)], 0.35, rgb(232.0, 233.0, 238.0), 1.0)
+            s.line([v(x + q * 15.6, 8.6, 0.7), v(x + q * 9.0, 20.2, 0.7), v(x + q * 2.6, 9.6, 0.6)], 0.8, rgb(96.0, 98.0, 112.0), 0.8)
+        }
+    }
+    crest(mut s, 41.0, 51.0)
+    s.done()
+}
+priv fn shield(x: f32, y: f32, g: f32) -> Vec<bloodshot.V3> { [v(x - 7.0 * g, y - 8.0 * g, 0.0), v(x - 3.0 * g, y - 9.4 * g, 0.0), v(x, y - 8.2 * g, 0.0), v(x + 3.0 * g, y - 9.4 * g, 0.0), v(x + 7.0 * g, y - 8.0 * g, 0.0), v(x + 7.2 * g, y + 1.0 * g, 0.0), v(x + 4.4 * g, y + 6.6 * g, 0.0), v(x, y + 9.8 * g, 0.0), v(x - 4.4 * g, y + 6.6 * g, 0.0), v(x - 7.2 * g, y + 1.0 * g, 0.0)] }
+/// The house's shield on the left breast.
+priv fn crest(mut s: Art, x: f32, y: f32) {
+    s.fill(shield(x, y, 0.96), 0.7, deep(), 0.8)
+    s.fill(shield(x, y, 0.86), 0.5, rgb(150.0, 160.0, 160.0), 1.0)
+    s.fill(shield(x, y, 0.62), 0.5, rgb(22.0, 74.0, 56.0), 1.0)
+    s.line([v(x + 1.9, y - 4.2, 0.5), v(x - 0.6, y - 4.0, 0.8), v(x - 1.6, y - 2.0, 0.8), v(x + 0.8, y - 0.6, 0.8), v(x + 2.2, y + 1.0, 0.8), v(x + 0.2, y + 2.6, 0.8), v(x - 2.0, y + 2.2, 0.6), v(x - 1.6, y + 4.2, 0.5)], 0.7, rgb(186.0, 198.0, 196.0), 0.95)
+    s.line([v(x - 6.4, y - 8.0, 0.9), v(x - 2.6, y - 9.2, 0.9), v(x, y - 11.0, 1.0), v(x + 2.6, y - 9.2, 0.9), v(x + 6.4, y - 8.0, 0.9)], 0.7, rgb(176.0, 186.0, 186.0), 0.9)
+    for q in [-1.0f32, 1.0f32] { s.dab(x + q * 5.6, y - 2.0, 0.8, 3.4, 0.0, 0.9, rgb(216.0, 224.0, 222.0), 0.7); s.dab(x + q * 5.0, y + 3.4, 1.0, 2.2, q * 0.4, 0.9, rgb(84.0, 92.0, 94.0), 0.7) }
+}
+
+priv fn paint_body() -> Vec<u8> {
+    let s = Art.new(rgb(12.0, 18.0, 20.0))
+    // sleeve
+    s.rect(0.0, 132.0, 129.5, 256.0, cloth(), 1.0)
+    for i in 0..6 {
+        let q = i.to_f32(); let y = 142.0 + q * 19.0; let w = 4.6 + 2.6 * luck(i, 11); let t = (luck(i, 13) - 0.5) * 22.0
+        s.fold([v(8.0 + q * 3.0, y - 10.0, 0.6), v(40.0 + t, y + 3.0, w), v(76.0 + t, y + 6.0, w * 1.1), v(118.0 - q * 3.0, y - 9.0, 0.6)], 0.75)
+    }
+    for i in 0..7 { let x = 8.0 + 18.0 * i.to_f32() + 7.0 * luck(i, 12); s.fold([v(x + 6.0, 188.0, 0.5), v(x + 1.0, 222.0, 3.6), v(x - 2.0, 256.0, 4.2)], 0.5) }
+    s.grain(0.0, 132.0, 129.0, 247.0, 20u32, 0.7, 6u32)
+    s.rect(0.0, 246.0, 129.5, 256.0, green(), 1.0); s.line([v(0.0, 245.6, 0.9), v(129.0, 245.6, 0.9)], 0.9, deep(), 0.7)
+    for i in 0..20 { let x = 6.4 * i.to_f32(); s.line([v(x, 246.0, 1.6), v(x, 256.0, 1.6)], 0.9, if i % 2 == 0 { rgb(12.0, 60.0, 34.0) } else { rgb(34.0, 104.0, 62.0) }, 0.5) }
+    s.rect(129.5, 230.0, 162.0, 256.0, rgb(10.0, 40.0, 24.0), 1.0); s.dab(144.0, 236.0, 16.0, 12.0, 0.0, 1.0, deep(), 0.9)
+    // hand
+    s.rect(0.0, 0.0, 76.0, 101.0, skin(), 1.0)
+    s.dab(30.0, 26.0, 16.0, 16.0, 0.0, 1.0, rgb(253.0, 214.0, 190.0), 0.7)
+    s.rect(0.0, 66.0, 76.0, 101.0, skin(), 1.0)
+    for x in [19.0f32, 26.0f32, 33.0f32] { s.line([v(x + 1.5, 38.0, 0.5), v(x, 48.0, 0.9), v(x - 1.0, 66.0, 1.0)], 0.9, rgb(196.0, 126.0, 104.0), 0.75) }
+    for i in 0..4 { let x = 16.0 + 7.5 * i.to_f32(); s.dab(x, 43.0, 2.6, 2.0, 0.0, 1.0, rgb(226.0, 158.0, 134.0), 0.6); s.dab(x, 62.0, 1.8, 2.4, 0.0, 0.6, rgb(255.0, 226.0, 210.0), 0.7) }
+    s.dab(52.0, 24.0, 7.0, 14.0, 0.7, 1.0, rgb(228.0, 160.0, 136.0), 0.4)
+    // neck: in the shadow of her chin
+    s.dab(36.0, 68.0, 44.0, 13.0, 0.0, 1.0, rgb(196.0, 134.0, 112.0), 0.85)
+    s.line([v(28.0, 72.0, 1.0), v(33.0, 96.0, 1.4)], 1.0, rgb(222.0, 160.0, 136.0), 0.5); s.line([v(44.0, 72.0, 1.0), v(39.0, 96.0, 1.4)], 1.0, rgb(222.0, 160.0, 136.0), 0.5)
+    // shoe with a strap, the stocking in its opening
+    s.rect(77.0, 0.0, 188.0, 62.0, rgb(26.0, 26.0, 29.0), 1.0)
+    s.dab(162.0, 36.0, 17.0, 8.0, 0.0, 1.0, rgb(96.0, 97.0, 104.0), 0.85); s.dab(166.0, 34.0, 7.0, 2.6, -0.1, 1.0, rgb(182.0, 184.0, 192.0), 0.6)
+    s.dab(98.0, 33.0, 12.0, 9.0, 0.0, 1.0, rgb(66.0, 67.0, 73.0), 0.7)
+    s.fill([v(76.0, -2.0, 0.0), v(146.0, -2.0, 0.0), v(141.0, 22.0, 0.0), v(128.0, 30.0, 0.0), v(108.0, 27.0, 0.0), v(92.0, 17.0, 0.0), v(76.0, 14.0, 0.0)], 0.7, rgb(224.0, 225.0, 230.0), 1.0)
+    s.line([v(92.0, 17.6, 0.8), v(108.0, 27.6, 0.8), v(128.0, 30.6, 0.8), v(141.0, 22.6, 0.8)], 0.9, rgb(120.0, 122.0, 134.0), 0.8)
+    s.line([v(108.0, 30.0, 2.3), v(117.0, 17.0, 2.4), v(126.0, 4.0, 2.4)], 0.3, rgb(24.0, 24.0, 27.0), 1.0); s.line([v(107.2, 29.0, 0.6), v(116.0, 16.4, 0.7), v(125.0, 3.6, 0.6)], 0.8, rgb(104.0, 105.0, 112.0), 0.8)
+    s.dab(112.6, 24.0, 2.2, 2.2, 0.0, 0.3, rgb(176.0, 178.0, 186.0), 0.9); s.dab(112.6, 24.0, 1.1, 1.1, 0.0, 0.3, rgb(30.0, 30.0, 34.0), 1.0)
+    s.rect(77.0, 46.0, 188.0, 62.0, rgb(44.0, 44.0, 48.0), 1.0); s.line([v(77.0, 46.0, 0.8), v(188.0, 46.0, 0.8)], 0.8, rgb(8.0, 8.0, 10.0), 1.0)
+    // stocking
+    s.rect(190.0, 0.0, 256.0, 134.0, rgb(230.0, 231.0, 235.0), 1.0)
+    s.rect(190.0, 0.0, 256.0, 30.0, rgb(150.0, 152.0, 160.0), 0.6); s.line([v(188.0, 30.0, 9.0), v(258.0, 30.0, 9.0)], 1.0, rgb(196.0, 198.0, 206.0), 0.6)
+    s.line([v(224.0, 0.0, 6.0), v(224.0, 134.0, 7.0)], 1.0, rgb(186.0, 188.0, 198.0), 0.5)
+    for x in [194.0f32, 254.0f32] { s.dab(x, 44.0, 6.0, 7.0, 0.0, 1.0, rgb(198.0, 200.0, 210.0), 0.6); s.dab(x, 40.0, 3.0, 3.0, 0.0, 1.0, rgb(246.0, 247.0, 250.0), 0.8) }
+    for i in 0..5 { let y = 118.0 + 3.4 * i.to_f32(); s.line([v(190.0, y, 0.5), v(214.0, y + 2.0, 0.9), v(256.0, y, 0.5)], 1.0, rgb(188.0, 190.0, 200.0), 0.6) }
+    // pleated skirt
+    s.rect(129.5, 135.0, 256.0, 229.0, rgb(84.0, 90.0, 92.0), 1.0)
+    for i in 0..8 {
+        let x = 134.0 + 16.0 * i.to_f32() + 3.0 * luck(i, 16)
+        s.line([v(x, 138.0, 1.4), v(x + 0.8, 182.0, 3.4), v(x + 1.6, 232.0, 5.0)], 1.0, rgb(38.0, 42.0, 44.0), 0.75); s.line([v(x + 7.0, 138.0, 1.4), v(x + 8.4, 182.0, 4.0), v(x + 9.4, 232.0, 5.4)], 1.0, rgb(122.0, 130.0, 132.0), 0.6)
+    }
+    s.line([v(129.0, 138.0, 7.0), v(256.0, 138.0, 7.0)], 1.0, rgb(22.0, 25.0, 27.0), 0.8); s.line([v(129.0, 226.0, 1.0), v(256.0, 226.0, 1.0)], 0.8, rgb(36.0, 40.0, 42.0), 0.6)
+    s.grain(130.0, 135.0, 256.0, 229.0, 32u32, 0.6, 8u32)
+    s.done()
+}
+
+priv fn eye(q: f32, x: f32) -> f32 { MID + q * x }
+
+priv fn ripple(x: f32, y: f32) -> f32 { x + 2.6 * step(80.0, 150.0, y) * std.f32.sin((y - 84.0) * 0.105) }
+/// One strand from y0 down to y1, with the wave of the hair around it.
+priv fn tress(x: f32, y0: f32, y1: f32, w: f32, seed: u64) -> Vec<bloodshot.V3> {
+    let o = Vec.new<bloodshot.V3>()
+    for i in 0..13 { let t = i.to_f32() / 12.0; let y = y0 + (y1 - y0) * t; o.push(v(ripple(x + 1.4 * std.f32.sin(t * 5.0 + seed.to_f32()), y), y, w * (0.35 + 0.65 * std.f32.sin(3.1 * std.f32.clamp(t * 1.1, 0.0, 1.0))))) }
+    o
+}
+
+/// The colours of his hair, from the shadow to the light.
+priv fn tint(t: f32) -> bloodshot.V3 { if t < 0.3 { mix(rgb(158.0, 110.0, 48.0), rgb(196.0, 148.0, 72.0), t / 0.3) } else if t < 0.8 { mix(rgb(210.0, 162.0, 84.0), rgb(242.0, 202.0, 122.0), (t - 0.3) / 0.5) } else { rgb(255.0, 232.0, 164.0) } }
+/// To and fro between 0 and 1.
+priv fn swing(x: f32) -> f32 { let t = x - 2.0 * std.f32.floor(x / 2.0); if t > 1.0 { 2.0 - t } else { t } }
+
+priv fn paint_head(his: bloodshot.Color2D) -> Vec<u8> {
+    let s = Art.new(skin())
+    // --- face: rested, rosy, and quite sure of itself ---
+    s.dab(MID, 170.0, 70.0, 64.0, 0.0, 1.0, rgb(255.0, 220.0, 200.0), 0.9)
+    for q in [-1.0f32, 1.0f32] {
+        s.line([v(MID + q * 104.0, 100.0, 24.0), v(MID + q * 98.0, 190.0, 30.0), v(MID + q * 72.0, 256.0, 20.0)], 1.0, rgb(234.0, 170.0, 144.0), 0.7)
+        s.dab(MID + q * 45.0, 196.0, 21.0, 15.0, q * 0.2, 1.0, rgb(255.0, 160.0, 146.0), 0.62)         // blood in the cheek
+        s.dab(MID + q * 40.0, 189.0, 10.0, 5.0, q * 0.2, 1.0, rgb(255.0, 232.0, 218.0), 0.55)
+        s.dab(MID + q * 11.0, 170.0, 4.0, 9.0, 0.0, 1.0, rgb(232.0, 172.0, 150.0), 0.45)
+        s.line([v(MID + q * 7.4, 186.0, 1.6), v(MID + q * 8.4, 193.0, 2.0)], 1.0, rgb(234.0, 174.0, 150.0), 0.55)
+    }
+    s.dab(MID, 252.0, 34.0, 9.0, 0.0, 1.0, rgb(228.0, 166.0, 142.0), 0.7)
+    s.line([v(MID, 170.0, 2.4), v(MID, 184.0, 2.4), v(MID, 191.0, 3.4)], 1.0, rgb(255.0, 240.0, 228.0), 0.75)
+    s.dab(MID, 198.4, 6.6, 2.4, 0.0, 1.0, rgb(222.0, 152.0, 132.0), 0.7)
+    for q in [-1.0f32, 1.0f32] { s.dab(MID + q * 3.4, 197.4, 1.9, 1.0, q * -0.25, 0.9, rgb(164.0, 92.0, 80.0), 0.75) }
+    // mouth: small and pink, and her left corner knows better
+    s.fill([v(MID - 11.5, 212.0, 0.0), v(MID - 6.0, 208.8, 0.0), v(MID - 2.4, 207.2, 0.0), v(MID, 208.0, 0.0), v(MID + 2.4, 207.2, 0.0), v(MID + 6.4, 208.4, 0.0), v(MID + 12.5, 210.2, 0.0), v(MID + 6.0, 212.6, 0.0), v(MID, 213.0, 0.0), v(MID - 6.0, 213.0, 0.0)], 1.0, rgb(212.0, 100.0, 102.0), 0.95)
+    s.fill([v(MID - 10.5, 212.6, 0.0), v(MID, 212.8, 0.0), v(MID + 11.0, 211.4, 0.0), v(MID + 6.4, 217.2, 0.0), v(MID, 219.2, 0.0), v(MID - 6.4, 217.8, 0.0)], 1.1, rgb(234.0, 132.0, 126.0), 0.95)
+    s.dab(MID + 0.6, 215.6, 5.0, 1.7, 0.0, 1.0, rgb(255.0, 196.0, 186.0), 0.8)
+    s.line([v(MID - 12.0, 212.0, 0.5), v(MID - 5.0, 212.8, 0.7), v(MID, 212.6, 0.7), v(MID + 6.0, 212.2, 0.7), v(MID + 12.5, 209.6, 0.8), v(MID + 16.6, 206.4, 0.5)], 0.8, rgb(150.0, 58.0, 60.0), 0.95)
+    s.dab(MID + 18.0, 206.8, 1.8, 3.0, 0.3, 1.0, rgb(232.0, 166.0, 146.0), 0.55)
+    s.dab(MID, 222.4, 6.0, 1.8, 0.0, 1.0, rgb(236.0, 178.0, 156.0), 0.6)
+    // --- eyes: large, clear and green, the lids just low enough to be rude ---
+    for q in [-1.0f32, 1.0f32] {
+        s.dab(eye(q, 28.0), 166.0, 20.0, 8.0, 0.0, 1.0, rgb(240.0, 182.0, 164.0), 0.6)
+        s.fill([v(eye(q, 14.5), 173.6, 0.0), v(eye(q, 19.0), 167.6, 0.0), v(eye(q, 27.0), 165.0, 0.0), v(eye(q, 35.5), 165.8, 0.0), v(eye(q, 41.0), 170.0, 0.0), v(eye(q, 36.0), 176.4, 0.0), v(eye(q, 27.5), 179.0, 0.0), v(eye(q, 19.5), 177.6, 0.0)], 0.6, rgb(246.0, 243.0, 241.0), 1.0)
+        s.dab(eye(q, 27.8), 171.6, 7.9, 8.2, 0.0, 0.18, rgb(26.0, 66.0, 38.0), 1.0)
+        s.dab(eye(q, 27.8), 172.0, 6.7, 6.9, 0.0, 0.35, rgb(74.0, 166.0, 84.0), 1.0)
+        s.dab(eye(q, 27.8), 172.6, 5.0, 5.0, 0.0, 0.3, rgb(40.0, 110.0, 56.0), 0.8)
+        s.dab(eye(q, 27.8), 173.4, 4.2, 4.0, 0.0, 0.5, rgb(150.0, 226.0, 126.0), 1.0)
+        s.dab(eye(q, 27.8), 171.8, 2.4, 2.5, 0.0, 0.3, rgb(8.0, 18.0, 12.0), 1.0)
+        s.line([v(eye(q, 17.0), 171.0, 1.4), v(eye(q, 28.0), 168.6, 1.9), v(eye(q, 38.0), 169.0, 1.4)], 1.0, rgb(70.0, 50.0, 50.0), 0.55)
+        s.dab(MID + q * 27.8 - 2.8, 170.2, 1.8, 1.6, 0.0, 0.4, rgb(255.0, 255.0, 255.0), 1.0); s.dab(MID + q * 27.8 + 2.8, 175.2, 1.1, 1.0, 0.0, 0.7, rgb(230.0, 255.0, 226.0), 0.8)
+        s.fill([v(eye(q, 12.5), 174.0, 0.0), v(eye(q, 18.4), 168.8, 0.0), v(eye(q, 27.0), 166.6, 0.0), v(eye(q, 36.0), 166.8, 0.0), v(eye(q, 43.0), 170.0, 0.0), v(eye(q, 43.0), 160.0, 0.0), v(eye(q, 27.0), 158.0, 0.0), v(eye(q, 13.0), 163.0, 0.0)], 0.8, rgb(246.0, 192.0, 172.0), 0.95)
+        s.fill([v(eye(q, 13.0), 174.4, 0.0), v(eye(q, 19.0), 178.2, 0.0), v(eye(q, 27.5), 179.7, 0.0), v(eye(q, 36.6), 177.0, 0.0), v(eye(q, 43.0), 170.6, 0.0), v(eye(q, 44.0), 181.0, 0.0), v(eye(q, 27.0), 185.0, 0.0), v(eye(q, 12.0), 181.0, 0.0)], 0.8, rgb(255.0, 214.0, 194.0), 0.95)
+        s.line([v(eye(q, 14.0), 174.2, 0.5), v(eye(q, 18.6), 169.4, 1.3), v(eye(q, 27.0), 167.1, 1.9), v(eye(q, 36.0), 167.5, 1.9), v(eye(q, 42.0), 169.8, 1.5), v(eye(q, 47.0), 166.4, 0.4)], 0.6, rgb(52.0, 34.0, 34.0), 1.0)
+        s.line([v(eye(q, 20.0), 178.4, 0.3), v(eye(q, 28.0), 179.4, 0.6), v(eye(q, 37.0), 176.8, 0.8), v(eye(q, 42.0), 170.8, 0.6)], 0.9, rgb(176.0, 112.0, 100.0), 0.6)
+        s.line([v(eye(q, 18.0), 165.4, 0.4), v(eye(q, 28.0), 162.8, 0.9), v(eye(q, 39.0), 164.0, 0.5)], 1.0, rgb(214.0, 146.0, 126.0), 0.6)
+        // brow: fine and fair, a little lower by the nose
+        s.line([v(eye(q, 11.5), 159.4, 1.6), v(eye(q, 19.0), 156.8, 2.3), v(eye(q, 30.0), 153.2, 2.2), v(eye(q, 39.0), 152.4, 1.4), v(eye(q, 46.0), 155.4, 0.4)], 0.9, rgb(176.0, 126.0, 74.0), 0.95)
+    }
+    s.soften(0.0, 100.0, 168.0, 256.0, 0.4)
+    s.grain(0.0, 100.0, 168.0, 256.0, 40u32, 0.05, 3u32)
+    // --- hair in front: the painting of Draco's, laid over her brow. What is hair and what is skin in it, the blue tells ---
+    for y in low(36.0 * K)..high(142.0 * K) {
+        for x in 0..high(169.0 * K) {
+            let px = (x.to_f32() + 0.5) / K; let py = (y.to_f32() + 0.5) / K
+            let q = his.sample((178.0 + (px - MID) / 1.5) / 256.0, std.f32.clamp(12.0 + (py - 58.0) / 0.92, 12.0, 118.0) / 256.0, .Clamp, .Bicubic)
+            let hairy = 1.0 - step(0.5, 0.62, q.b / std.f32.max(q.r, 0.01)); let above = 1.0 - step(96.0, 108.0, py)
+            s.put(y * 1024 + x, v(q.r, q.g, q.b), std.f32.max(hairy * (1.0 - step(126.0, 138.0, py)), above))
+        }
+    }
+    s.line([v(-6.0, 134.0, 12.0), v(50.0, 128.0, 12.0), v(108.0, 120.0, 10.0), v(174.0, 134.0, 12.0)], 1.0, rgb(200.0, 146.0, 92.0), 0.7)   // its shade on the skin
+    // the sweep goes on down to the brows, strand by strand, away from the parting
+    for i in 0..84 {
+        let t = (i.to_f32() + luck(i, 21)) / 84.0; let x = 8.0 + 156.0 * t; let right = x < 112.0; let l = (0.55 + 0.45 * luck(i, 22)) * (if right { 50.0 } else { 42.0 }); let lean = if right { -0.75f32 } else { 0.55f32 }
+        let y = 104.0 + 10.0 * std.f32.abs(x - 110.0) / 60.0; let c = tint(luck(i, 23))
+        s.line([v(x - lean * 12.0, y - 16.0, 0.8), v(x, y, 1.5 + 1.2 * luck(i, 24)), v(x + lean * l * 0.55, y + l * 0.6, 1.3 + 0.8 * luck(i, 24)), v(x + lean * l * 0.8, y + l, 0.15)], 0.9, c, 0.85)
+    }
+    // at the temples and down the cheeks the hair begins in the same picture
+    for q in [-1.0f32, 1.0f32] {
+        s.line([v(MID + q * 72.0, 100.0, 9.0), v(MID + q * 80.0, 146.0, 7.0), v(MID + q * 72.0, 186.0, 6.0), v(MID + q * 80.0, 214.0, 7.0)], 0.8, rgb(206.0, 158.0, 86.0), 1.0)
+        for i in 0..22 { let e = (luck(i, 25) - 0.35) * 13.0; let y = 92.0 + 76.0 * luck(i, 26); let l = 36.0 + 40.0 * luck(i, 27)
+            s.line([v(MID + q * (74.0 - e), y, 0.3), v(MID + q * (79.0 - e * 0.8), y + l * 0.45, 1.3), v(MID + q * (74.0 - e * 0.5), y + l, 0.2)], 0.9, tint(luck(i, 28)), 0.8) }
+    }
+    // --- between the lips, in the corner above ---
+    s.rect(0.0, 0.0, 170.0, 36.0, rgb(214.0, 168.0, 92.0), 1.0)
+    s.rect(29.0, 0.0, 61.0, 24.0, rgb(150.0, 70.0, 64.0), 1.0); s.dab(44.0, 12.4, 12.0, 4.4, 0.0, 0.9, rgb(52.0, 18.0, 18.0), 1.0)
+    s.dab(44.0, 10.4, 7.0, 1.3, 0.0, 0.9, rgb(188.0, 178.0, 168.0), 0.8)
+
+    // --- hair that falls: his strands again, turned to hang, and waving a little ---
+    for y in 0..1024 {
+        for x in low(169.0 * K)..1024 {
+            let px = (x.to_f32() + 0.5) / K; let py = (y.to_f32() + 0.5) / K
+            let a = swing((ripple(px, py) - 169.0) / 44.0) * 44.0 - 22.0; let b = swing(py / 118.0) * 50.0 - 25.0   // across and along
+            let q = his.sample((42.0 + a * 0.62 - b * 0.78) / 256.0, (74.0 + a * 0.78 + b * 0.62) / 256.0, .Clamp, .Bicubic)
+            s.put(y * 1024 + x, v(q.r, q.g, q.b), 1.0)
+        }
+    }
+    for i in 0..170 {
+        let x = 167.0 + 92.0 * luck(i, 31); let y = -30.0 + 230.0 * luck(i, 32); let l = 50.0 + 90.0 * luck(i, 33); let w = 0.35 + 0.8 * luck(i, 34)
+        s.line(tress(x, y, y + l, w, i), 0.9, tint(luck(i, 37)), 0.22 + 0.3 * luck(i, 39))
+    }
+    for i in 0..9 { let x = 172.0 + 10.0 * i.to_f32() + 4.0 * luck(i, 61); s.line(tress(x, 60.0 + 30.0 * luck(i, 62), 262.0, 3.0, i), 1.0, rgb(146.0, 100.0, 44.0), 0.6) }
+    s.done()
+}
+
+// --- out into the game, or onto a turntable ---
+
+priv fn bake(dir: str, from: str) needs { std.sys.Fs } fails { std.sys.IoError, bloodshot.Error } {
+    let his = bloodshot.Color2D.from_linear_rgba8(256u32, 256u32, std.sys.Fs.read("$from/2.rgba")?)?
+    let d = girl(); let o = std.bytes.Bytes.new()
+    for p in d.pts { o.push_str("p ${p.at.x} ${p.at.y} ${p.at.z} ${p.tie}\n") }
+    for t in d.tris { o.push_str("t ${t.mat} ${t.a} ${t.b} ${t.c} ${t.ua.u} ${t.ua.v} ${t.ub.u} ${t.ub.v} ${t.uc.u} ${t.uc.v}\n") }
+    std.sys.Fs.write("$dir/malfoid.txt", std.bytes.Bytes.into_vec(move o))?
+    std.sys.Fs.write("$dir/0.rgba", paint_body())?
+    std.sys.Fs.write("$dir/1.rgba", paint_robe())?
+    std.sys.Fs.write("$dir/2.rgba", paint_head(his))?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        try { bake(args[1], args[2])?; 0u8 } catch { _ => { std.sys.Stdio.eprintln("malfoid bake OUT FOLDER_WITH_HIS_PAINTINGS"); 1u8 } }
+    }
+}
