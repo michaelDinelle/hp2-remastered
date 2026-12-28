@@ -11,25 +11,34 @@
 
 <p align="center"><img src="media/then-and-now.webp" width="860" alt="The portraits of the grand staircase: 2002 on the left, today on the right"></p>
 
+<!-- trailer -->
+
 **This project contains no part of the game.** You bring your own disc, and everything is made on your computer from it.
 
 ## Make it yours
 
-You need a Mac and your copy of the PC game (the edition of the United Kingdom, 2002).
+You need a Mac and your own disc of the PC game: the edition of the United Kingdom, 2002. It has not been sold new for many years, so look on your shelf, or for a used one.
+
+1. **Get this project.** Green *Code* button, *Download ZIP*, unpack it.
+2. **Hand it your disc.** Put the disc into a drive, open Terminal, drag the file `remaster` into it, then the disc, and press Enter:
 
 ```bash
-./remaster "/path/to/your disc.iso"
+./remaster "/path/to/your disc"
 ```
 
-A drive with the disc in it, or a folder with the installed game, will do as well. About a minute later *Chamber of Secrets.app* lies in this folder. If a free tool is missing, it says which one and how to get it.
+An image you made of your disc (`.iso`) or a folder with the installed game will do as well. About a minute later *Chamber of Secrets.app* lies in this folder. If a free tool is missing, it says which one and how to get it.
 
-On an iPad or iPhone, with Xcode and your Apple Account added to it:
+### Or let an agent do it
+
+Open the folder in [Claude Code](https://claude.com/claude-code) or another coding agent, tell it where your disc is and say *"make this for me"*. [AGENTS.md](AGENTS.md) tells it the rest.
+
+### On your iPad or iPhone
+
+With Xcode and your Apple Account added to it (a free one works, but Apple then asks you to repeat this every seven days):
 
 ```bash
 ./remaster --for ipad
 ```
-
-Or open the folder in a coding agent, tell it where your disc is and say *"make this for me"*. [AGENTS.md](AGENTS.md) tells it the rest.
 
 ## What is new
 
@@ -53,6 +62,12 @@ Spells, creatures, jumps and secrets are untouched. If you miss 2002: *Options, 
   <tr><td><img src="media/menu.webp" alt="The start menu over the castle at night"></td><td><img src="media/options.webp" alt="Options: the field of view, with the hall as it will look"></td></tr>
 </table>
 
+### Malfoid
+
+<p align="center"><img src="media/malfoid.webp" width="520" alt="Malfoid, cross, startled, amused and unimpressed"></p>
+
+Somebody else can make Harry's year miserable: *Options, Game, The cast*. She is a model of our own, built to the rules of 2002, with Draco's lines, moves and scenes. The game marks every line with a mood and asks for a face to match, but for most of its people those faces were never there. Hers are. If you change nothing, Draco stays Draco.
+
 ## Controls
 
 | | Keyboard and mouse | Controller | Fingers |
@@ -72,19 +87,25 @@ Every key can be changed under *Options, Controls*.
 | | What you need | How it was tested |
 |---|---|---|
 | **Mac** | macOS 11 or newer | All 42 levels and a rough run through every chapter on Apple silicon with macOS 27 |
-| **iPad, iPhone** | iOS 16 or newer | Installed and started on an iPad Pro (M4); the rest in the simulator, in the shapes of an iPad and an iPhone |
+| **iPad, iPhone** | iOS 16 or newer | Played on an iPad Pro (M4); an iPhone only in the simulator |
 | **Controllers** | What SDL knows, which is nearly all | The code is there; no real one has been held in hand yet |
+| **Windows** | | Not made yet. The old game still runs there with some persuasion |
 
 <p align="center"><img src="media/ipad.webp" width="620" alt="Quidditch on an iPad: a stick on the left, the snitch on the right"></p>
 
-If something goes wrong, the game keeps a report next to your saved games, in *Library/Application Support/Chamber of Secrets*.
+If something goes wrong, the game keeps a report next to your saved games, in *Library/Application Support/Chamber of Secrets*. Please [attach it to an issue](../../issues). Nobody has played the whole story by hand in this version yet.
 
 ## How it works
 
 The game runs on Unreal Engine 1. The project reads the engine's own libraries on your disc and writes the same steps as C++, which is compiled for your processor. Around that stands a small stand-in for Windows, for the 3D card and for the sound card of 2002, and around that the remaster. The copy-protected launcher is never read: it held only the start menu, which is new here anyway. [More](docs/how-it-works.md).
 
+## Do this to another game
+
+Most of what was learned here is written down as a skill for coding agents: [remaster-game](.claude/skills/remaster-game/SKILL.md). Its first pupil was [King's Quest: Mask of Eternity](https://github.com/michaelDinelle/kq8-remastered).
+
 ## Fair and square
 
-- Harry Potter belongs to its author and to Warner Bros., the game to Electronic Arts. This is a fan's work, not made, supported or approved by any of them.
-- You need your own copy. The finished app contains the game, so **do not pass it on**.
+- Harry Potter belongs to its author and to Warner Bros., the game to Electronic Arts. This is a fan's work, free, and not made, supported or approved by any of them. Pictures and the film show the game to explain what this does.
+- You need your own copy. The finished app contains the game, so **do not pass it on**. Please do not ask here where to download the game, either.
 - The code here is under the [MIT license](LICENSE); [other people's work](THIRD-PARTY.md) under theirs.
+- If you hold rights in any of this and want something changed, [open an issue](../../issues) and it will be looked at at once.
