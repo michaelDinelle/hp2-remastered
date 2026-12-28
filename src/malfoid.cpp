@@ -24,6 +24,7 @@ struct Face {
 } faces[3];
 static double spoke, until; // her line
 static Mood feels = CALM;   // what is in it
+static float much;          // and how much of it
 static Mood asked = MOODS;  // by a test
 static u32 loaded[3][2];
 static bool plays;
@@ -54,7 +55,7 @@ static std::string plain(const std::string &s) { // letters only: how a line is 
         if (isalnum((unsigned char)c)) o += tolower(c);
     return o;
 }
-static Mood mood_of_line() { // the game's list of lines says it: PC_Drc_HouseCup_17=[Happy]What?!
+static Mood mood_of_line(float &much) { // the game's list of lines says it: PC_Drc_HouseCup_17=[Happy]What?!
     static std::map<std::string, std::string> marks;
     if (marks.empty()) {
         std::string all;
@@ -72,7 +73,8 @@ static Mood mood_of_line() { // the game's list of lines says it: PC_Drc_HouseCu
     if (mark == "mad" || line.find("howmanytimes") != std::string::npos) return MAD; // that one is marked as normal, but listen to it
     if (mark == "happy") return SHOCKED;                                               // it stands for surprised, too
     if (mark == "sad") return DISGUSTED;                                               // what makes others sad only annoys a Malfoy
-    return SMUG;                                                                       // sarcastic; or normal, which is much the same with them
+    if (mark != "sarcastic") much = .5f;                                               // normal: with them there is always a little of it
+    return SMUG;
 }
 static bool plays_malfoy(u32 o) {
     u32 m = obj(o, "Mesh");
@@ -86,10 +88,11 @@ static void make_faces() {
     then = now;
     Mood mood = CALM;
     if (now >= spoke && now < until) {
-        if (now > spoke + .05 && feels == CALM) feels = mood_of_line(); // by now the line is on the screen; it will be gone before the feeling is
+        if (now > spoke + .05 && feels == CALM) much = 1, feels = mood_of_line(much); // by now the line is on the screen; it will be gone before the feeling is
         mood = asked < MOODS ? asked : feels;
     }
     else { // in some scenes the body says it
+        much = 1;
         static std::vector<u32> actors;
         static double looked;
         static u32 level;
@@ -112,7 +115,7 @@ static void make_faces() {
     }
     bool moved = false;
     for (int m = 0; m < MOODS; m++) {
-        float want = m == mood, step = dt / (m == mood ? .18f : .45f), was = is[m]; // quick to come, slow to go
+        float want = m == mood ? much : 0, step = dt / (m == mood ? .18f : .45f), was = is[m]; // quick to come, slow to go
         is[m] = want > was ? SDL_min(want, was + step) : SDL_max(want, was - step), moved |= is[m] != was;
     }
     if (moved)
@@ -192,13 +195,13 @@ void malfoid_stage(bool on, bool titled) {
 }
 
 void malfoid_mood(int m) { // for tests
-    asked = m < 0 ? MOODS : (Mood)m, spoke = now_ns() / 1e9, until = spoke + (m < 0 ? 0 : 1000);
+    much = 1, asked = m < 0 ? MOODS : (Mood)m, spoke = now_ns() / 1e9, until = spoke + (m < 0 ? 0 : 1000);
 }
 
 void init_malfoid() {
     hook("PlayFacialAnim", "Pawn", [](Call &k) { // The game wants an expression: at the beginning of every line. Most of its people have none.
         k.go();
         u32 channel = obj(k.self, "FacialAnimChannel");
-        if (plays && channel && plays_malfoy(k.self)) feels = CALM, spoke = now_ns() / 1e9, until = spoke + real(channel, "TimerRate") + 1; // and it lingers a little
+        if (plays && channel && plays_malfoy(k.self)) feels = CALM, spoke = now_ns() / 1e9, until = spoke + real(channel, "TimerRate") + 2; // whole seconds, rounded down; and it lingers a little
     });
 }

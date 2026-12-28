@@ -98,10 +98,10 @@ SPOTS = {
     'lip': (5.8, 0, 68.05), 'peak': (5.45, 0.7, 68.1), 'corner': (5.2, 1.0, 67.62), 'low': (5.6, 0, 66.68), 'side': (5.25, 0.75, 66.73), 'gum': (5.5, 0, 67.28),
 }  # fmt: skip
 MOODS = {
-    'mad': {'frown': (0.1, 0, -0.45), 'inner': (0.15, -0.1, -0.8), 'arch': (0.05, 0, -0.2), 'outer': (0, 0, 0.4), 'lid': (0, 0, -0.26), 'under': (0, 0, 0.16), 'wing': (0, 0.1, 0.12), 'corner': (0, 0.1, -0.24), 'low': (0.05, 0, 0.08)},
-    'shocked': {'frown': (-0.1, 0, 0.6), 'inner': (-0.1, 0.1, 0.95), 'arch': (-0.1, 0, 0.72), 'outer': (0, 0, 0.25), 'lid': (0, 0, 0.42), 'under': (0, 0, -0.14), 'corner': (0.05, -0.12, -0.12), 'low': (0, 0, -0.36), 'side': (0, 0, -0.3), 'gum': (0, 0, -0.3)},
-    'smug': {'innerL': (0, 0, 0.4), 'archL': (0, 0, 0.68), 'outerL': (0, 0, 0.4), 'innerR': (0.05, 0, -0.25), 'archR': (0, 0, -0.12), 'lid': (0, 0, -0.32), 'under': (0, 0, 0.1), 'cheek': (0.12, 0, 0.2), 'cornerL': (0, 0.36, 0.38), 'cornerR': (0, 0.3, 0.28), 'peak': (0, 0.08, 0.04)},
-    'disgusted': {'frown': (0.05, 0, -0.35), 'innerL': (0.05, 0, -0.3), 'innerR': (0.1, 0, -0.65), 'archL': (0, 0, 0.3), 'archR': (0, 0, -0.3), 'lid': (0, 0, -0.32), 'under': (0, 0, 0.24), 'cheek': (0.12, 0, 0.3), 'wing': (0.05, 0.12, 0.25), 'lip': (0, 0, 0.06), 'peakL': (0, 0.05, 0.24), 'corner': (0, 0.14, -0.26)},
+    'mad': {'frown': (0.07, 0, -0.32), 'inner': (0.1, -0.06, -0.6), 'arch': (0, 0, -0.2), 'outer': (0, 0, 0.18), 'lid': (0, 0, -0.15), 'under': (0, 0, 0.1), 'corner': (0, 0.05, -0.16)},
+    'shocked': {'frown': (-0.1, 0, 0.5), 'inner': (-0.1, 0.1, 0.8), 'arch': (-0.1, 0, 0.62), 'outer': (0, 0, 0.22), 'lid': (0, 0, 0.38), 'under': (0, 0, -0.12), 'corner': (0.05, -0.1, -0.1), 'low': (0, 0, -0.25), 'side': (0, 0, -0.2), 'gum': (0, 0, -0.2)},
+    'smug': {'inner': (0, 0, 0.08), 'archL': (0, 0, 0.32), 'outerL': (0, 0, 0.18), 'archR': (0, 0, 0.06), 'lid': (0, 0, -0.13), 'under': (0, 0, 0.1), 'cheek': (0.08, 0, 0.14), 'cornerL': (0, 0.24, 0.22), 'cornerR': (0, 0.2, 0.17), 'low': (0, 0, 0.1), 'side': (0, 0.05, 0.13), 'gum': (0, 0, 0.12)},
+    'disgusted': {'frown': (0.05, 0, -0.18), 'inner': (0.05, 0, -0.3), 'archL': (0, 0, 0.12), 'archR': (0, 0, -0.08), 'lid': (0, 0, -0.2), 'under': (0, 0, 0.14), 'cheek': (0.06, 0, 0.12), 'wing': (0.03, 0.05, 0.12), 'peak': (0, 0, 0.1), 'corner': (0, 0.05, -0.15)},
 }  # fmt: skip
 
 
@@ -333,6 +333,10 @@ kit = [(int(f), bring('Engine', 'Texture', skins, on.skins[int(i)].split('.')[-1
 neck = {k for k, t in enumerate(ties) if any(n == 'bip01 neck' for n, _ in t)}
 top = [f for f in faces if f[0] == 2] + [f for f in faces if f[0] == 0 and any(c[0] in neck for c in f[1:])]
 n = len(on.points)
+middle = np.mean([where[k] for k in neck], 0)
+for k in {c[0] for f in top if f[0] == 0 for c in f[1:]} - neck:  # her neck stands on her own collar: here it goes down inside his
+    if ties[k][0][0] == 'bip01 spine2':
+        where[k] = np.array([*(middle[:2] + (where[k][:2] - middle[:2]) * 0.55), where[k][2] - 1.2])
 sides += [(len(kit) + (m == 0), *((c[0] + n, c[1], c[2]) for c in cs)) for m, *cs in top]
 used = sorted({c[0] for s in sides for c in s[1:]})
 again = {k: i for i, k in enumerate(used)}
