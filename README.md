@@ -77,7 +77,7 @@ Every key can be changed under *Options, Controls*.
 - **Not tried yet:** a real controller. **Not made yet:** Windows.
 - **Something broke?** [Open an issue](../../issues) with the report from *Library/Application Support/Chamber of Secrets*.
 
-Curious? [How it works](docs/how-it-works.md). Another game? The [remaster-game](https://github.com/michaelDinelle/remaster-game) skill teaches your agent; it began with [King's Quest: Mask of Eternity](https://github.com/michaelDinelle/kq8-remastered).
+Curious? [How it works](docs/how-it-works.md). Another game? The [remaster-game](https://github.com/michaelDinelle/remaster-game) skill teaches your agent. Made the same way: [King's Quest: Mask of Eternity](https://github.com/michaelDinelle/kq8-remastered) and [Philosopher's Stone](https://github.com/michaelDinelle/hp1-remastered).
 
 ## Fair and square
 
