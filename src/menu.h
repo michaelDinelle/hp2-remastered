@@ -29,3 +29,4 @@ struct Settings {
 extern Settings settings;
 void malfoid_tick();                        // who plays Malfoy: puts the setting into effect
 void malfoid_stage(bool on, bool titled); // shows him or her, turning, before the camera
+void window_is(bool whole); // full screen, or not any more

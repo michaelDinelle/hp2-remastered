@@ -7,6 +7,7 @@
 #include "native.h"
 #include "touch.h"
 #include "video.h"
+#include <algorithm>
 #include <map>
 
 static const float U = 65536 / 360.f; // the engine's units in a degree
@@ -93,7 +94,17 @@ static u32 lesson;
 static float wand_x, wand_y; // where, as the lesson measures it: from the middle, 1 is the distance times .8
 bool tracing() { return lesson; }
 bool in_class() { return HP == 1 && in_state(player(), "SpellLearning"); } // from the teacher's first word to the grade
+// A beaten Doxie turns round, flies at the camera for a quarter of a second, and is gone a tenth later. Before and after the flight
+// its countdown ran below nothing, and it leapt far to the side and trembled there. Now it waits, flies, and is not seen again.
+static std::vector<u32> beaten;
+static void doxies_leave() {
+    if (beaten.empty()) return;
+    keep_living(beaten);
+    for (u32 d : beaten)
+        if (in_state(d, "KillDoxie") && real(d, "fDestroyFlyTime") < step_seconds * 1.5f) set_flag(d, "bHidden", true);
+}
 void lesson_tick() {
+    doxies_leave();
     static u64 looked;
     static int level;
     if (HP != 1 || !player() || old_look) return void(lesson = 0);
@@ -174,6 +185,11 @@ static std::string for_these_hands(const std::string &t) {
 }
 
 void init_first() {
+    hook("Tick", "Doxie1", [](Call &k) {
+        k.go();
+        if (in_state(k.self, "KnockBack") && real(k.self, "strength") <= 0 && std::find(beaten.begin(), beaten.end(), k.self) == beaten.end())
+            beaten.push_back(k.self), F32(var(k.self, "fDestroyFlyTime")) = 1000; // until it has turned round, and really starts
+    });
     hook("Draw", "baseWarning", [](Call &k) {
         no_flat(!old_look), k.go(), no_flat(false);
         if (!old_look) tip = for_these_hands(text(k.self, "DisplayText"));

@@ -283,7 +283,7 @@ struct Texture {
 };
 static std::unordered_map<u64, Texture> textures;
 enum { T_Texture, T_CacheID = 4, T_Pan = 0x14, T_MaxColor = 0x20, T_Format = 0x24, T_UScale = 0x28, T_VScale = 0x2c, T_USize = 0x30,
-       T_VSize = 0x34, T_NumMips = 0x40, T_Palette = 0x48, T_Bits = 0x4c, T_Mips = 0x50 };
+       T_VSize = 0x34, T_UClamp = 0x38, T_VClamp = 0x3c, T_NumMips = 0x40, T_Palette = 0x48, T_Bits = 0x4c, T_Mips = 0x50 };
 // A page of one of the game's fonts is drawn again with real letters, four times as fine.
 static std::unordered_set<GLuint> letter_pages;
 static bool letters_for(u32 info) {
@@ -422,6 +422,10 @@ static GLuint texture(u32 info, u32 flags) {
         u32 grey = 0xff808080;
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, &grey), done = 1;
     }
+    if (u32 w = M32(info + T_USize), h = M32(info + T_VSize); done == 1 && format != 1 && !masked && smooth && !old_look && w >= 64 && h >= 64 && !(w & (w - 1)) && !(h & (h - 1))) { // water, painted anew all the time, has one size only: far away it shimmered
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 20), glGenerateMipmap(GL_TEXTURE_2D);
+        while (w > 1 || h > 1) w /= 2, h /= 2, done++;
+    }
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, done - 1);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, smooth ? GL_LINEAR : GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, done > 1 ? (by_hand ? GL_LINEAR_MIPMAP_NEAREST : GL_LINEAR_MIPMAP_LINEAR) : smooth ? GL_LINEAR : GL_NEAREST);
@@ -435,7 +439,9 @@ enum { SHEET = 2048 };
 static GLuint sheet;
 struct Slot {
     int x, y;
+    u32 when; // the picture it was last painted for
 };
+static u32 picture_count;
 static std::unordered_map<u64, Slot> slots;
 static int shelf_x, shelf_y, shelf_h;
 static GLuint light_on_sheet(u32 info, float &ox, float &oy, float &sx, float &sy) { // offset and size there, for what was 0 to 1
@@ -457,17 +463,21 @@ static GLuint light_on_sheet(u32 info, float &ox, float &oy, float &sx, float &s
             shelf_x = shelf_y = shelf_h = 0;
             i = slots.try_emplace(key).first;
         }
-        i->second = {shelf_x + 1, shelf_y + 1};
+        i->second = {shelf_x + 1, shelf_y + 1, 0};
         shelf_x += w + 2, shelf_h = SDL_max(shelf_h, h + 2);
     }
-    auto [x, y] = i->second;
+    auto &[x, y, when] = i->second;
     if (fresh || M32(info + T_Bits) & 0x10 || (M32(info + T_MaxColor) && M32(M32(info + T_MaxColor)) == ~0u)) { // blue, green, red with 7 bits each
+        // Water has two zones and is drawn for both, each with a glow of its own under the same name: paint what waits for the first one
+        if (when == picture_count) flush();
+        when = picture_count;
         static std::vector<u32> px;
         px.resize((w + 2) * (h + 2));
         const u8 *s = &M8(M32(mip));
+        int uw = SDL_clamp((int)M32(info + T_UClamp), 1, w), uh = SDL_clamp((int)M32(info + T_VClamp), 1, h); // beyond lies whatever was in memory: over water it flickered
         for (int b = -1; b <= h; b++)
             for (int a = -1; a <= w; a++) { // the border once more around it, for the smooth steps between points
-                const u8 *p = s + 4 * (SDL_clamp(b, 0, h - 1) * w + SDL_clamp(a, 0, w - 1));
+                const u8 *p = s + 4 * (SDL_clamp(b, 0, uh - 1) * w + SDL_clamp(a, 0, uw - 1));
                 px[(b + 1) * (w + 2) + a + 1] = (u32)SDL_min(p[2] * 2, 255) | (u32)SDL_min(p[1] * 2, 255) << 8 | (u32)SDL_min(p[0] * 2, 255) << 16 | (u32)SDL_min(p[3] * 2, 255) << 24;
             }
         glActiveTexture(GL_TEXTURE0), glBindTexture(GL_TEXTURE_2D, sheet);
@@ -573,7 +583,7 @@ REPLACE(ren_Exec, (u32 o, u32 cmd, u32 ar) -> u32 { return 0; })
 static bool mute; // nothing flat any more in this picture
 static bool blind; // nothing is painted while a scene is skipped: the last picture stays
 REPLACE(ren_Lock, (u32 o, Plane fscale, Plane fog, Plane clear, u32 flags, u32 hit, u32 hit_size) {
-    blind = skipping(), mute = false;
+    blind = skipping(), mute = false, picture_count++;
     flash_scale = fscale, flash_fog = fog;
     wide_frame();
     size_canvas();
@@ -780,6 +790,35 @@ REPLACE(ren_DrawTriangles, (u32 o, u32 frame, u32 info, u32 pts, s32 n, u32 idx,
 })
 // Many models are open somewhere, at the collar of a suit of armour for one, and there one looked through them at the wall.
 // Now they have an inside, too.
+static bool lined(u32 o) { // already made with an inside, like a chest: much of it lies back to back. Another one would flicker through it
+    u32 faces = M32(o + 0x144), n = M32(o + 0x148), wedges = M32(o + 0x15c), points = M32(o + 0x1bc), known = M32(o + 0x1c0);
+    if (!faces || !wedges || !points || n > 4000) return false;
+    struct Side { float n[3], mid[3], size; };
+    std::vector<Side> sides;
+    for (u32 i = 0; i < n; i++) {
+        float p[3][3];
+        for (int k = 0; k < 3; k++) {
+            u32 v = M16(wedges + 4 * M16(faces + 8 * i + 2 * k));
+            if (v >= known) return false;
+            for (int c = 0; c < 3; c++) p[k][c] = F32(points + 12 * v + 4 * c);
+        }
+        Side s;
+        float a[3], b[3], l = 0;
+        for (int c = 0; c < 3; c++) a[c] = p[1][c] - p[0][c], b[c] = p[2][c] - p[0][c], s.mid[c] = (p[0][c] + p[1][c] + p[2][c]) / 3;
+        for (int c = 0; c < 3; c++) s.n[c] = a[(c + 1) % 3] * b[(c + 2) % 3] - a[(c + 2) % 3] * b[(c + 1) % 3], l += s.n[c] * s.n[c];
+        if (l < 1e-9f) continue;
+        for (float &c : s.n) c /= sqrtf(l);
+        s.size = sqrtf(sqrtf(l)), sides.push_back(s);
+    }
+    size_t backed = 0;
+    for (Side &s : sides)
+        for (Side &t : sides) {
+            float along = 0, off = 0, far = 0;
+            for (int c = 0; c < 3; c++) along += s.n[c] * t.n[c], off += s.n[c] * (t.mid[c] - s.mid[c]), far += (t.mid[c] - s.mid[c]) * (t.mid[c] - s.mid[c]);
+            if (along < -.98f && fabsf(off) < s.size * .03f && far < s.size * s.size) { backed++; break; }
+        }
+    return backed * 3 > sides.size();
+}
 static void line_models() {
     static u32 level;
     u32 here = player() ? obj(player(), "XLevel") : 0;
@@ -792,6 +831,9 @@ static void line_models() {
         auto [c, fresh] = models.try_emplace(class_of(o), false);
         if (fresh) c->second = is_a(o, "LodMesh");
         if (!c->second) return;
+        static bool coarse = getenv("COS_COARSE");
+        if (!coarse) F32(o + 0x18c) = 0, M32(o + 0x190) = M32(o + 0x180); // how much of it goes with the distance, and the fewest corners: all of them stay
+        if (is_a(o, "SkeletalMesh") && lined(o)) return void(logf_("has an inside: %s\n", name_of(o).c_str()));
         for (u32 at = M32(o + 0x168), end = at + 8 * M32(o + 0x16c); at < end; at += 8) // its materials: flags and picture
             if (!(M32(at) & (PF_Translucent | PF_Modulated | PF_Highlighted | PF_Invisible))) M32(at) |= PF_TwoSided;
     });

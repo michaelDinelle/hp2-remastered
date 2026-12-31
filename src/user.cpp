@@ -348,7 +348,7 @@ static void script() {
         }
         else if (!strcmp(c, "list")) each_object([&](u32 o) { if (!is_a(o, a)) return;
             u32 p = var(o, "Location");
-            logf_("%s %s at %.0f %.0f %.0f sells %d\n", name_of(class_of(o)).c_str(), name_of(o).c_str(), p ? F32(p) : 0, p ? F32(p + 4) : 0, p ? F32(p + 8) : 0, var(o, "CharacterSells") ? M8(var(o, "CharacterSells")) : 0);
+            logf_("%s %s%s at %.0f %.0f %.0f sells %d\n", name_of(class_of(o)).c_str(), name_of(o).c_str(), flag(o, "bHidden") ? " unseen" : "", p ? F32(p) : 0, p ? F32(p + 4) : 0, p ? F32(p + 8) : 0, var(o, "CharacterSells") ? M8(var(o, "CharacterSells")) : 0);
         });
         else if (!strcmp(c, "wear") || !strcmp(c, "place")) { // wear Draco Malfoid.MalfoidMesh; place Draco X Y Z YAW
             char who[64] = {}, mesh[64] = {};
@@ -456,6 +456,14 @@ static void script() {
             u32 here = obj(player(), "XLevel");
             each_actor([&](u32 o) { if (is_a(o, a)) guest_call(export_addr("Engine", "?DestroyActor@ULevel@@UAEHPAVAActor@@H@Z"), {o, 0}, here); });
             guest_call(export_addr("Engine", "?CleanupDestroyed@ULevel@@UAEXH@Z"), {1}, here);
+        }
+        else if (!strcmp(c, "wake")) each_actor([&](u32 o) { if (is_a(o, a)) run(o, "Trigger", {{"Other", player()}, {"EventInstigator", player()}}); }); // wake Doxie1
+        else if (!strcmp(c, "hit")) { // hit Doxie1 HPBase.spellFlip: a spell reaches every one of that class
+            char who[64] = {}, spell[64] = {};
+            sscanf(a, "%63s %63s", who, spell);
+            u32 here = obj(player(), "XLevel"), at = var(player(), "Location"), s = guest_call(export_addr("Engine", "?SpawnActor@ULevel@@UAEPAVAActor@@PAVUClass@@VFName@@PAV2@PAVAPawn@@VFVector@@VFRotator@@2HH@Z"), {load_object("Class", spell), 0, player(), player(), M32(at), M32(at + 4), M32(at + 8), 0, 0, 0, 0, 1, 0}, here);
+            logf_("%s conjured\n", s ? name_of(s).c_str() : "nothing");
+            if (s) each_actor([&](u32 o) { if (is_a(o, who)) logf_("%s is hit: %d\n", name_of(o).c_str(), run(o, "TakeSpellEffect", {{"Spell", s}})); });
         }
         else if (!strcmp(c, "fonts")) each_object([&](u32 o) {
             if (!is_a(o, "Font")) return;
@@ -640,6 +648,8 @@ static void pump() {
             break;
         case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
         case SDL_EVENT_GAMEPAD_BUTTON_UP: pad_button(e.gbutton.button, e.gbutton.down); break;
+        case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
+        case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN: window_is(e.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN); break;
         case SDL_EVENT_WINDOW_FOCUS_GAINED: away = false; break;
         case SDL_EVENT_WINDOW_FOCUS_LOST:
             away = !hidden;

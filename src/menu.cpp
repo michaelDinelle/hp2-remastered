@@ -130,6 +130,9 @@ void full_screen(bool on) {
     if (hidden || !window) return;
     if (((SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0) != on) SDL_SetWindowFullscreen(window, on);
 }
+void window_is(bool whole) { // however it was done: with the green button, too. Or the next level would undo it
+    if (settings.full != whole) settings.full = whole, save_settings();
+}
 static void apply() { // to the game: called after a change, and in every new level
     const Settings &s = settings;
     lens = s.lens;
