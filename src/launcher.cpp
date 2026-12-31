@@ -1,6 +1,7 @@
 // Our own launcher. The game's was the only part behind copy protection, and is neither used nor needed: it gave the
 // engine memory, a log, files and settings, created it, and called it for every picture. The interfaces are Unreal's.
 #include "script.h"
+#include "pack.h"
 #include "video.h"
 #include "menu.h"
 #include <SDL3/SDL.h>
@@ -148,11 +149,7 @@ static u32 make_archive(Archive &&a) {
 static bool read_file(const std::string &p, std::vector<u8> &d) {
     struct stat s;
     if (stat(p.c_str(), &s) || S_ISDIR(s.st_mode)) return false;
-    FILE *f = fopen(p.c_str(), "rb");
-    if (!f) return false;
-    d.resize(s.st_size);
-    d.resize(fread(d.data(), 1, d.size(), f));
-    return fclose(f), true;
+    return read_packed(p.c_str(), d);
 }
 static bool make_folder(std::string p, bool tree) {
     while (p.size() > 1 && p.back() == '/') p.pop_back();
@@ -220,7 +217,7 @@ static u32 make_files() {
         }),
         METHOD((u32, u32 p) -> u32 {
             struct stat s;
-            return stat(path(p).c_str(), &s) || S_ISDIR(s.st_mode) ? -1 : (u32)s.st_size;
+            return stat(path(p).c_str(), &s) || S_ISDIR(s.st_mode) ? -1 : (u32)size_packed(path(p).c_str(), s.st_size);
         }),
         METHOD((u32, u32 p, u32 must, u32) -> u32 { return !unlink(path(p).c_str()) || !must; }),
         METHOD((u32, u32 to, u32 from, u32 replace, u32, u32, u32) -> u32 {

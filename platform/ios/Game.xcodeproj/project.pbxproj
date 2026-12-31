@@ -289,7 +289,7 @@
 					"@executable_path/Frameworks",
 				);
 				LIBRARY_SEARCH_PATHS = "$(SRCROOT)/../../build/ipad";
-				OTHER_LDFLAGS = "-lgame -lc++ -framework OpenGLES -framework CoreText -framework CoreGraphics -framework UIKit -framework Foundation";
+				OTHER_LDFLAGS = "-lgame -lc++ -lcompression -framework OpenGLES -framework CoreText -framework CoreGraphics -framework UIKit -framework Foundation";
 				SDKROOT = iphoneos;
 				SUPPORTS_MACCATALYST = NO;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -315,7 +315,7 @@
 					"@executable_path/Frameworks",
 				);
 				LIBRARY_SEARCH_PATHS = "$(SRCROOT)/../../build/ipad";
-				OTHER_LDFLAGS = "-lgame -lc++ -framework OpenGLES -framework CoreText -framework CoreGraphics -framework UIKit -framework Foundation";
+				OTHER_LDFLAGS = "-lgame -lc++ -lcompression -framework OpenGLES -framework CoreText -framework CoreGraphics -framework UIKit -framework Foundation";
 				SDKROOT = iphoneos;
 				SUPPORTS_MACCATALYST = NO;
 				TARGETED_DEVICE_FAMILY = "1,2";

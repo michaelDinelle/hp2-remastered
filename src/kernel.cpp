@@ -1,5 +1,6 @@
 // KERNEL32.dll and the few functions from other parts of Windows that have nothing to do with windows.
 #include "rt.h"
+#include "pack.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <dirent.h>
@@ -106,7 +107,8 @@ static u32 find_export(u32 lib, u32 name) {
 }
 static u32 open_file(const std::string &p, u32 access, u32 how) {
     static const int make[] = {0, O_CREAT | O_EXCL, O_CREAT | O_TRUNC, 0, O_CREAT, O_TRUNC};
-    int f = open(host_path(p).c_str(), (access & 0x40000000 ? O_RDWR : O_RDONLY) | make[how > 5 ? 0 : how], 0644);
+    int f = access & 0x40000000 || how != 3 ? -1 : open_packed_fd(host_path(p).c_str());
+    if (f < 0) f = open(host_path(p).c_str(), (access & 0x40000000 ? O_RDWR : O_RDONLY) | make[how > 5 ? 0 : how], 0644);
     if (f < 0) return last_error = 2, -1;
     u32 h = next_handle++;
     handles[h].file = f;

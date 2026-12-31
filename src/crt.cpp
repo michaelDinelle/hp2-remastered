@@ -1,5 +1,6 @@
 // MSVCRT.dll: the C library, with 16-bit text.
 #include "rt.h"
+#include "pack.h"
 #include <algorithm>
 #include <map>
 #include <sys/stat.h>
@@ -136,7 +137,7 @@ static std::map<u32, FILE *> files;
 static u32 open_file(const std::string &p, const std::string &mode) {
     std::string m = mode;
     if (m.find('b') == m.npos) m += 'b';
-    FILE *f = fopen(host_path(p).c_str(), m.c_str());
+    FILE *f = m == "rb" ? open_packed(host_path(p).c_str()) : fopen(host_path(p).c_str(), m.c_str());
     if (!f) return 0;
     u32 h = gmalloc(32);
     files[h] = f;
@@ -159,7 +160,7 @@ static u32 put_stat(const std::string &p, u32 to) {
     memset(&M8(to), 0, 36);
     M16(to + 6) = S_ISDIR(s.st_mode) ? 0x41ff : 0x81ff;
     M16(to + 8) = 1;
-    M32(to + 20) = (u32)s.st_size;
+    M32(to + 20) = (u32)size_packed(host_path(p).c_str(), s.st_size);
     M32(to + 24) = M32(to + 28) = M32(to + 32) = (u32)s.st_mtime;
     return 0;
 }

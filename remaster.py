@@ -303,7 +303,7 @@ def link_mac(built):
     for to, flags, objects in built:
         exe = to / KEY
         if not newer(exe, *objects):
-            system = [x for f in ('OpenGL', 'AppKit', 'CoreText', 'CoreGraphics') for x in ('-framework', f)]
+            system = [x for f in ('OpenGL', 'AppKit', 'CoreText', 'CoreGraphics') for x in ('-framework', f)] + ['-lcompression']
             paths = ['-Wl,-rpath,@executable_path/../Frameworks', f'-Wl,-rpath,{BUILD}/mac']
             run('clang++', *flags[:3], '-o', exe, *objects, f'-F{BUILD}/mac', '-framework', 'SDL3', *system, *paths)
         thin.append(exe)
@@ -315,7 +315,7 @@ def link_mac(built):
 # --- pictures ---
 def draw(py):
     malfoid = GAME / 'System/Malfoid.u'
-    if newer(ART / 'done', *ROOT.rglob('art/*'), *(ROOT / f'tools/{t}.py' for t in (game.ICON, 'doll', 'skin'))) and malfoid.exists():
+    if newer(ART / 'done', *ROOT.rglob('art/*'), *(ROOT / f'tools/{t}.py' for t in (game.ICON, 'doll', 'skin', 'lean'))) and malfoid.exists():
         return
     with step('Drawing the new pictures'):
         shutil.rmtree(ART, ignore_errors=True)
@@ -325,6 +325,7 @@ def draw(py):
             skin = side.submit(run, py, ROOT / 'tools/skin.py', GAME, ART)
             run(py, ROOT / f'tools/{game.ICON}.py', GAME, ART / 'icon.png')
             doll.result(), skin.result()
+        run(py, ROOT / 'tools/lean.py', ART)
         (ART / 'done').touch()
 
 
@@ -333,7 +334,14 @@ def fill(to):
     for a, b in ((GAME, 'game'), (ART, 'art')):
         shutil.rmtree(to / b, ignore_errors=True)
         clone(a, to / b)
-    (to / 'art/done').unlink(missing_ok=True)
+    trim(to)
+
+
+def trim(to):
+    """What the app holds, smaller by a third and the same to the bit: big files packed, other languages and doubled icons left out."""
+    for f in [to / 'art/done', *(to / 'art').glob('icon.*'), *(f for f in (to / 'game/Textures').glob('*_utx') if not f.suffix.startswith(('.int', '.eng')))]:
+        f.unlink(missing_ok=True)
+    run(sys.executable, '-I', ROOT / 'tools/pack.py', to / 'game', '.utx', '.u', '.unr', '.uax', '.umx', '.dll')
 
 
 def frame_mac(pictures):
@@ -346,17 +354,23 @@ def frame_mac(pictures):
     info = plistlib.loads((ROOT / 'platform/mac/Info.plist').read_bytes()) | ours
     (new / 'Contents/Info.plist').write_bytes(plistlib.dumps(info))
     shutil.copytree(ROOT / 'lib/mac/SDL3.framework', new / 'Contents/Frameworks/SDL3.framework', symlinks=True)
-    run('codesign', '-s', '-', '-f', new / 'Contents/Frameworks/SDL3.framework')
     clone(GAME, new / 'Contents/Resources/game')
-    with ThreadPoolExecutor() as pool:  # signing reads all of it: now it comes from memory
-        list(pool.map(lambda f: f.is_file() and len(f.read_bytes()), (new / 'Contents/Resources/game').rglob('*')))
     pictures.result()
     for f in (GAME / 'System').glob('Malfoid.*'):  # she was made in the meantime
         shutil.copy(f, new / 'Contents/Resources/game/System')
     clone(ART, new / 'Contents/Resources/art')
-    (new / 'Contents/Resources/art/done').unlink()
+    trim(new / 'Contents/Resources')
     shutil.copy(ART / 'icon.icns', new / 'Contents/Resources')
     return new
+
+
+def thin(framework, exe):
+    """Only for the processors the program itself is for."""
+    lib = framework / 'Versions/A/SDL3'
+    want, has = (run('lipo', '-archs', x).split() for x in (exe, lib))
+    if set(want) < set(has):
+        run('lipo', lib, *(y for a in want for y in ('-extract', a)), '-output', lib)
+    run('codesign', '-s', '-', '-f', framework)
 
 
 def pack_mac(new, exe):
@@ -364,6 +378,7 @@ def pack_mac(new, exe):
     with step(f'Putting together {app.name}'):
         shutil.copy(exe, new / 'Contents/MacOS' / KEY)
         run('install_name_tool', '-delete_rpath', f'{BUILD}/mac', new / 'Contents/MacOS' / KEY)
+        thin(new / 'Contents/Frameworks/SDL3.framework', exe)
         run('codesign', '-s', '-', '-f', new)
         run('codesign', '--verify', '--deep', '--strict', new)
         shutil.rmtree(app, ignore_errors=True)

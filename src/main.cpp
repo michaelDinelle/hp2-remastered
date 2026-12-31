@@ -1,5 +1,6 @@
 // Puts the engine's libraries into the game's memory, connects them, and starts our launcher.
 #include "rt.h"
+#include "pack.h"
 #include "video.h"
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -233,14 +234,8 @@ void store80(u32 a, double v) {
 // --- libraries ---
 static void load_image(const Module &m) {
     std::string path = host_path(std::string(m.name) + ".dll");
-    FILE *f = fopen(path.c_str(), "rb");
-    if (!f) fatal("cannot open %s", path.c_str());
     std::vector<u8> d;
-    fseek(f, 0, SEEK_END);
-    d.resize(ftell(f));
-    rewind(f);
-    fread(d.data(), 1, d.size(), f);
-    fclose(f);
+    if (!read_packed(path.c_str(), d)) fatal("cannot open %s", path.c_str());
     auto r32 = [&](u32 o) {
         u32 v;
         memcpy(&v, &d[o], 4);
