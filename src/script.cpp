@@ -2,6 +2,7 @@
 #include "native.h"
 #include <unordered_map>
 #include <map>
+#include <algorithm>
 
 enum { O_Name = 0x20, O_Class = 0x24, F_Super = 0x28, F_Next = 0x2c, S_Children = 0x38, S_Size = 0x3c, P_Offset = 0x48, P_Mask = 0x5c };
 static std::string entry(u32 e) { return e ? utf8(e + 0xc) : "None"; }
@@ -53,6 +54,12 @@ void each_actor(const std::function<void(u32)> &f) {
     if (!at) return;
     for (u32 i = 0, n = M32(level + at + 4); i < n; i++)
         if (u32 a = M32(M32(level + at) + 4 * i)) f(a);
+}
+void keep_living(std::vector<u32> &v) {
+    std::vector<u32> alive;
+    std::sort(v.begin(), v.end());
+    each_actor([&](u32 a) { if (std::binary_search(v.begin(), v.end(), a)) alive.push_back(a); });
+    v.swap(alive);
 }
 bool flag(u32 o, const char *name) {
     u32 m = 0, a = var(o, name, &m);

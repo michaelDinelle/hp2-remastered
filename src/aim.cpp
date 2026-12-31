@@ -84,6 +84,7 @@ static void look_around() {
         level = levels, when = now, answers.clear();
         each_actor([](u32 a) { if (var(a, "eVulnerableToSpell") && answers_to_a_spell(a)) answers.push_back(a); });
     }
+    else keep_living(answers);
     things.clear();
     float f[3], r[3], u[3];
     eye_axes(f, r, u);
@@ -198,6 +199,7 @@ void aim_report() { // for tests
     for (const Thing &t : things) logf_("  %s spell %d at %.0f %.0f %.0f, %.0f away, %.0f degrees off, on the picture %.0f %.0f\n", name_of(t.who).c_str(), M8(var(t.who, "eVulnerableToSpell")), t.at[0], t.at[1], t.at[2], t.far, t.off, t.shown ? t.x : -1, t.shown ? t.y : -1);
 }
 void aim_all() {
+    keep_living(answers);
     for (u32 a : answers) logf_("answers: %s spell %d open %d at %.0f %.0f %.0f\n", name_of(a).c_str(), M8(var(a, "eVulnerableToSpell")), now_open(a), F32(var(a, "Location")), F32(var(a, "Location") + 4), F32(var(a, "Location") + 8));
 }
 void init_aim() {

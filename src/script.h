@@ -2,6 +2,7 @@
 #pragma once
 #include "rt.h"
 #include <functional>
+#include <vector>
 
 std::string name_of(u32 object);
 std::string name_at(u32 address); // of a variable that holds a name
@@ -19,6 +20,7 @@ u32 state_of(u32 object); // the name of the state it is in, as fname() gives it
 void world_box(u32 actor, float *box); // the room it takes: least x y z, most x y z
 void loop_anim(u32 actor, const char *move); // again and again
 void each_actor(const std::function<void(u32)> &f); // everything in this level
+void keep_living(std::vector<u32> &actors); // whoever was destroyed since is taken out: its memory may already be something else
 void set_flag(u32 object, const char *name, bool on);
 std::string text(u32 object, const char *name);
 void put_string(u32 to, const std::string &s); // into one of the engine's strings

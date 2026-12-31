@@ -392,7 +392,7 @@ static void script() {
         else if (!strcmp(c, "hush")) each_object([&](u32 o) { // whatever scene is running ends, and none begins by itself
             if (!is_a(o, "CutScene") || obj(o, "XLevel") != obj(player(), "XLevel")) return;
             if (flag(o, "bPlaying")) run(o, "ForceFinish");
-            M32(var(o, "nPlayedCount")) = 1, set_flag(o, "bPlayOnce", true);
+            if (u32 n = var(o, "nPlayedCount")) M32(n) = 1, set_flag(o, "bPlayOnce", true); // the second game
         });
         else if (!strcmp(c, "scene") && HP == 1) each_object([&](u32 o) { // scene CutScene1
             if (name_of(o) == a && obj(o, "XLevel") == obj(player(), "XLevel")) run(o, "StartPlaying");
@@ -451,6 +451,11 @@ static void script() {
             M32(var(h, "ViewRotation") + 4) = yaw;
             if (u32 cam = obj(h, "Cam"); HP == 2 && cam) M32(var(cam, "rDestRotation") + 4) = yaw;
             if constexpr (HP == 1) first_face(yaw);
+        }
+        else if (!strcmp(c, "remove")) { // remove Doxie1: every one of that class, out of memory too, as the engine does after a fight
+            u32 here = obj(player(), "XLevel");
+            each_actor([&](u32 o) { if (is_a(o, a)) guest_call(export_addr("Engine", "?DestroyActor@ULevel@@UAEHPAVAActor@@H@Z"), {o, 0}, here); });
+            guest_call(export_addr("Engine", "?CleanupDestroyed@ULevel@@UAEXH@Z"), {1}, here);
         }
         else if (!strcmp(c, "fonts")) each_object([&](u32 o) {
             if (!is_a(o, "Font")) return;

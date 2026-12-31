@@ -112,7 +112,7 @@ static void make_faces() {
                 if (fresh) c->second = is_a(o, "Pawn");
                 if (c->second && obj(o, "XLevel") == here && !flag(o, "bHidden") && plays_malfoy(o)) actors.push_back(o);
             });
-        }
+        } else keep_living(actors);
         for (u32 o : actors) {
             std::string move = name_at(var(o, "AnimSequence"));
             if (!strcasecmp(move.c_str(), "disgust")) mood = DISGUSTED;
