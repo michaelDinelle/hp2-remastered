@@ -1276,6 +1276,7 @@ void menu_tick() { // before every picture
             if (!playing) playing = true, run(h, "ClientSetMusic", {{"NewSong", load_object("Music", "Engine.JS_HP_Title_Screen_v2")}, {"NewCdTrack", 255}, {"NewTransition", 1}});
         } else if (!playing) playing = true, run(h, "StopAllMusic", {}), run(h, "PlayMusic", {{"Song", 0, "sm_dia_Ambient02_01"}, {"FadeInTime", 0x3f000000}});
     }
+    movers_arrive();
     if constexpr (HP == 1) lesson_tick();
     if constexpr (HP == 1) { // its own start menu: ours instead. It is also passed on the way from a story to a level
         static int still;

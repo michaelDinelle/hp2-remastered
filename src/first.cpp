@@ -89,6 +89,40 @@ void first_view(u32 at, u32 turn) {
               (s16)M32(var(h, "Rotation") + 4), name_at(var(h, "AnimSequence")).c_str(), real(h, "AnimFrame"), shown[0], shown[1], shown[2], shown[3], shown[4], real(h, "aForward"), hypotf(F32(var(h, "Acceleration")), F32(var(h, "Acceleration") + 4)));
     }
 }
+// Some platforms and doors are told to ignore what is in their way. The engine stopped them all the same, for good, at the shards
+// of a broken vase for one, and with three steps in 2001 they often jumped over what they meet with today's twelve. Those arrive now.
+void movers_arrive() {
+    static u64 looked;
+    if (!player() || now_ns() - looked < 200000000) return;
+    looked = now_ns();
+    static std::vector<std::pair<u32, float>> before; // who stood where at the last look: only one that stays there is stuck
+    std::vector<std::pair<u32, float>> halted;
+    std::vector<u32> stuck;
+    each_actor([&](u32 o) {
+        if (!is_a(o, "Mover") || (M8(var(o, "MoverEncroachType")) & 3) != 3 || M8(var(o, "KeyNum")) == M8(var(o, "PrevKeyNum")) || flag(o, "bInterpolating")) return;
+        if (float a = real(o, "PhysAlpha"); a > 0 && a < 1) {
+            halted.push_back({o, a});
+            if (std::find(before.begin(), before.end(), halted.back()) != before.end()) stuck.push_back(o);
+        }
+    });
+    before = halted;
+    static u32 far_move = export_addr("Engine", "?FarMoveActor@ULevel@@UAEHPAVAActor@@VFVector@@HH@Z");
+    for (u32 o : stuck) {
+        u32 at = var(o, "Location"), base = var(o, "BasePos"), key = var(o, "KeyPos") + 12 * M8(var(o, "KeyNum"));
+        f32a by[3];
+        for (int i = 0; i < 3; i++) by[i] = F32(base + 4 * i) + F32(key + 4 * i) - F32(at + 4 * i);
+        std::vector<u32> with = {o}; // and what it carries, such as its cloud of light
+        each_actor([&](u32 a) { if (obj(a, "Base") == o) with.push_back(a); });
+        for (u32 a : with) {
+            u32 p = var(a, "Location");
+            f32a to[3];
+            for (int i = 0; i < 3; i++) to[i] = F32(p + 4 * i) + by[i];
+            guest_call(far_move, {a, *(u32 *)&to[0], *(u32 *)&to[1], *(u32 *)&to[2], 0, 1}, obj(player(), "XLevel"));
+        }
+        M8(var(o, "PrevKeyNum")) = M8(var(o, "KeyNum")), F32(var(o, "PhysAlpha")) = 0;
+        logf_("%s was stuck on its way, and has arrived\n", name_of(o).c_str());
+    }
+}
 // A spell lesson moved the wand by the speed of a mouse of 2001. Here it goes exactly as far as the hand, or the finger, does.
 static u32 lesson;
 static float wand_x, wand_y; // where, as the lesson measures it: from the middle, 1 is the distance times .8

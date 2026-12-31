@@ -465,6 +465,7 @@ static void script() {
             logf_("%s conjured\n", s ? name_of(s).c_str() : "nothing");
             if (s) each_actor([&](u32 o) { if (is_a(o, who)) logf_("%s is hit: %d\n", name_of(o).c_str(), run(o, "TakeSpellEffect", {{"Spell", s}})); });
         }
+        else if (!strcmp(c, "pull")) each_actor([&](u32 o) { if (!strcasecmp(name_at(var(o, "Tag")).c_str(), a)) run(o, "Trigger", {{"Other", player()}, {"EventInstigator", player()}}); }); // pull GargoylePlatforms4: that event happens
         else if (!strcmp(c, "fonts")) each_object([&](u32 o) {
             if (!is_a(o, "Font")) return;
             logf_("%s:", name_of(o).c_str());

@@ -11,6 +11,7 @@ bool in_class();                   // all of the lesson
 void trace_by(float dx, float dy);    // so far, in the picture's own units
 void trace_at(float x, float y);
 void lesson_tick();                // before every picture
+void movers_arrive();              // so do platforms and doors that litter has stopped
 bool story_open();                 // its story book: painted pages, read aloud
 void story_next(bool all);         // the next page, or straight to the end
 void first_skip();                 // run the scene to its end
