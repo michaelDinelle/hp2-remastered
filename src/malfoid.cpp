@@ -1,6 +1,7 @@
 // Someone else can play Draco: a model of ours (art/malfoid.blood, tools/doll.py), in everything he wears.
 // The scripts ask for his model by its name, and saved games keep it. So it stays what it is, and only what is inside changes
 // places with hers: scenes, duels, matches and saved games need not know.
+#include "pack.h"
 #include "script.h"
 #include "menu.h"
 #include "video.h"
@@ -31,19 +32,19 @@ static u32 loaded[3][2];
 static bool plays;
 
 static void read_faces() {
-    FILE *f = fopen((game_dir + "/System/Malfoid.faces").c_str(), "rb");
+    FILE *f = open_packed((game_dir + "/System/Malfoid.faces").c_str());
     for (int i = 0; f && i < OUTFITS; i++) {
         struct {
             u32 pairs;
             float first[3];
             u32 n;
         } h;
-        if (fread(&h, sizeof h, 1, f) != 1) break;
+        if (fread(&h, sizeof h, 1, f) != 1 || h.n > 100000) break;
         for (u32 o = 0x28; o < 0x250; o += 4) // the list with as many points as that, beginning with this one
             if (u32 to = M32(loaded[i][1] + o); M32(loaded[i][1] + o + 4) == h.pairs && to > 0x10000 && !memcmp(&M32(to), h.first, 12)) faces[i].at = to;
         faces[i].spots.resize(h.n);
         for (auto &s : faces[i].spots) {
-            if (fread(&s, 4 + sizeof s.go, 1, f) != 1) faces[i].at = 0;
+            if (fread(&s, 4 + sizeof s.go, 1, f) != 1) { faces[i].at = 0; break; }
             if (faces[i].at) memcpy(s.rest, &M32(faces[i].at + 12 * s.pair), 12);
         }
         if (!faces[i].at) logf_("no face for %s\n", parts[i][1]);
@@ -65,7 +66,7 @@ static Mood mood_of_line(float &much) { // the game's list of lines says it: PC_
     static std::map<std::string, std::string> marks;
     if (marks.empty()) {
         std::string all;
-        if (FILE *f = fopen((game_dir + "/System/hpdialog.int").c_str(), "rb")) {
+        if (FILE *f = open_packed((game_dir + "/System/hpdialog.int").c_str())) {
             for (int c; (c = fgetc(f)) != EOF;) all += c;
             fclose(f);
         }

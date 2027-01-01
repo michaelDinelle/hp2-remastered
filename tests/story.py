@@ -1,6 +1,6 @@
 """Plays roughly through the whole story: every chapter, with running, looking, jumping, casting and menus at random.
 Two games at a time, unseen and silent; every other one with fingers instead of keys. Usage: story.py PROGRAM GAME OUTDIR [SECONDS for each chapter]"""
-import os, pathlib, random, resource, subprocess, sys
+import os, pathlib, random, re, resource, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 
 program, game, out = sys.argv[1], sys.argv[2], pathlib.Path(sys.argv[3]).resolve()
@@ -48,6 +48,9 @@ def play(k, part):
     script = out / f'{k}.txt'
     script.write_text(''.join(f'{a} {b}\n' for a, b in sorted(lines, key=lambda x: x[0])))
     env = {'COS_ART': str(pathlib.Path(__file__).resolve().parent.parent / 'build/art') + '/'} | os.environ | {'COS_TOUCH': str(k % 2), 'COS_HIDDEN': '1', 'COS_LOG': '1', 'COS_FPS': '1', 'COS_SCRIPT': str(script), 'COS_HOME': str(out / f'home{k}')}
+    home = pathlib.Path(env['COS_HOME'])
+    home.mkdir(parents=True, exist_ok=True)
+    (home / 'settings.txt').write_text(f'malfoid = {k // 2 % 2}\n')  # she brings files of her own
     try:
         p = subprocess.run([program, game, f'{chapters[0][1]}.unr'], env=env, capture_output=True, timeout=t / 1000 + 40)
         text, code = p.stderr.decode('utf-8', 'replace'), p.returncode
@@ -55,6 +58,8 @@ def play(k, part):
         text, code = (e.stderr or b'').decode('utf-8', 'replace'), 'too slow'
     (out / f'{k}.log').write_text(text)
     bad = next((x for x in text.splitlines() if x.startswith(('FATAL', 'crash:', 'unknown', '| Property  of Class'))), '')
+    if not bad and (slow := max(map(int, re.findall(r'the longest (\d+) ms', text)), default=0)) > 5000:
+        bad = f'one picture took {slow / 1000:.0f} seconds'
     return code, bad, text.count('LoadMap'), part
 
 
