@@ -316,7 +316,7 @@ def link_mac(built):
 # --- pictures ---
 def draw(py):
     malfoid = GAME / 'System/Malfoid.u'
-    if newer(ART / 'done', *ROOT.rglob('art/*'), *(ROOT / f'tools/{t}.py' for t in (game.ICON, 'doll', 'skin', 'lean'))) and malfoid.exists():
+    if newer(ART / 'done', *(ROOT / 'art').rglob('*'), *(ROOT / f'tools/{t}.py' for t in (game.ICON, 'doll', 'skin', 'lean'))) and malfoid.exists():
         return
     with step('Drawing the new pictures'):
         shutil.rmtree(ART, ignore_errors=True)
