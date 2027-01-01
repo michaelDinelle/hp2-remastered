@@ -344,7 +344,7 @@ def trim(to, packed=True):
         f.unlink(missing_ok=True)
     if packed:  # half as large, and the same to the bit: see blood/small in the King's Quest repository
         small = shutil.copy(ROOT / 'lib/blood/small', BUILD)  # a copy, because macOS does not let a program run that came with a downloaded ZIP
-        run(small, '--unreal', to / 'game')
+        run(small, '--unreal', to / 'game', ROOT / 'art/ahead.txt', 'grounds_night', 'lev_tut1')  # what is seen behind the start menus
 
 
 def frame_mac(pictures, packed):

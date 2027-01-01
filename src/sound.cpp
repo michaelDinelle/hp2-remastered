@@ -1,6 +1,7 @@
 #include "game.h"
 // OpenAL32.dll and vorbisfile.dll: the few functions the engine uses, mixed here and played through SDL.
 #include "rt.h"
+#include "native.h"
 #include "video.h"
 #include <fcntl.h>
 #include <map>
@@ -308,6 +309,24 @@ void sound_pause(bool pause) {
     if (pause == was || !out) return;
     was = pause;
     pause ? SDL_PauseAudioStreamDevice(out) : SDL_ResumeAudioStreamDevice(out);
+}
+
+// --- the contents of a sound ---
+// The engine can leave them in their file until they are wanted, and fetches them itself. But it did so only for servers, where nobody hears
+// anything. A level has hundreds of sounds, and few are ever heard. The first game plays its music out of them even as the level goes, so there
+// they must be whole.
+void snd_read(Ctx *c) {
+    if constexpr (HP == 1) return snd_read_game(c);
+    static u32 lazy = export_addr("Core", "?GLazyLoad@@3HA");
+    u32 was = M32(lazy), lips = c->r[ECX] + 0x44;
+    M32(lazy) = 1;
+    snd_read_game(c);
+    M32(lazy) = was;
+    // how the mouth moves is small, and read without asking: fetched now, and then as if it had never been left behind
+    if (u32 file = M32(lips + 4); file && (s32)M32(lips + 8) > 0) {
+        guest_call(M32(M32(lips)), {}, lips);              // Load
+        guest_call(M32(M32(file) + 15 * 4), {lips}, file); // DetachLazyLoader
+    }
 }
 
 // --- the older game: the mixer inside Galaxy.dll ---

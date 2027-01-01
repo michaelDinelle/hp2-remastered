@@ -58,3 +58,5 @@ Galaxy +16790 glx_load
 Galaxy +16d80 glx_nothing
 Galaxy +16e30 glx_unload
 Galaxy +17080 glx_nothing
+# the contents of a sound stay in its file until it is heard
+Engine ?Serialize@USound@@UAEXAAVFArchive@@@Z snd_read

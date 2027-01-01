@@ -54,6 +54,7 @@ static void report(const std::string &s) {
         std::string level = s.substr(9, s.find_first_of(".?", 9) - 9);
         if (!strncasecmp(level.c_str(), "save", 4)) level = loaded_place.substr(0, loaded_place.find('.')); // a level out of a saved game
         level_begins(level, game_dir, art_dir() + "ahead.txt");
+        if (u32 c = console(), a = c ? var(c, "FadeoutTime") : 0; a) F32(a) = .2f; // the picture goes dark before anything is loaded. It was half a second, with every door
     }
     if (s.compare(0, 10, "Load time ") == 0) level_there();
     levels += s.compare(0, 10, "Load time ") == 0; // it is there. At "LoadMap: " a last picture of the old one is still to come

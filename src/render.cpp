@@ -214,7 +214,25 @@ static void draw(const State &s, size_t first, size_t n) {
     glDrawArrays(GL_TRIANGLES, (GLint)first, (GLsizei)n);
     draws++, corners += n;
 }
+// Lights that changed go to the graphics chip together, through a buffer: written straight into their sheet, each would wait until the chip
+// has finished with all it was given before.
+static GLuint sheet;
+struct Patch { int x, y, w, h; size_t at; };
+static std::vector<Patch> patches;
+static std::vector<u32> patched;
+static void send_lights() {
+    if (patches.empty()) return;
+    static GLuint buffer;
+    if (!buffer) glGenBuffers(1, &buffer);
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, buffer);
+    glBufferData(GL_PIXEL_UNPACK_BUFFER, patched.size() * 4, patched.data(), GL_STREAM_DRAW);
+    glActiveTexture(GL_TEXTURE0), glBindTexture(GL_TEXTURE_2D, sheet);
+    for (auto &p : patches) glTexSubImage2D(GL_TEXTURE_2D, 0, p.x, p.y, p.w, p.h, GL_RGBA, GL_UNSIGNED_BYTE, (const void *)(p.at * 4));
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+    patches.clear(), patched.clear();
+}
 static void flush() {
+    if (!walls.empty() || !batch.empty()) send_lights();
     if (!walls.empty()) {
         static std::vector<Vertex> all;
         all.clear();
@@ -240,6 +258,7 @@ static std::vector<Vertex> &near_thing(State s) {
 static void draw_near() { // first only where they are, so that nothing shines through itself, then what they look like
     flush();
     if (near_things.empty()) return;
+    send_lights();
     for (int pass = 0; pass < 2; pass++)
         for (auto &[s, v] : near_things) {
             State t = s;
@@ -436,7 +455,6 @@ static GLuint texture(u32 info, u32 flags) {
 }
 // Every wall has a small picture of the light on it. They all go onto one sheet, so that walls can be drawn together.
 enum { SHEET = 2048 };
-static GLuint sheet;
 struct Slot {
     int x, y;
     u32 when; // the picture it was last painted for
@@ -471,8 +489,9 @@ static GLuint light_on_sheet(u32 info, float &ox, float &oy, float &sx, float &s
         // Water has two zones and is drawn for both, each with a glow of its own under the same name: paint what waits for the first one
         if (when == picture_count) flush();
         when = picture_count;
-        static std::vector<u32> px;
-        px.resize((w + 2) * (h + 2));
+        patches.push_back({x - 1, y - 1, w + 2, h + 2, patched.size()});
+        patched.resize(patched.size() + (w + 2) * (h + 2));
+        u32 *px = &patched[patches.back().at];
         const u8 *s = &M8(M32(mip));
         int uw = SDL_clamp((int)M32(info + T_UClamp), 1, w), uh = SDL_clamp((int)M32(info + T_VClamp), 1, h); // beyond lies whatever was in memory: over water it flickered
         for (int b = -1; b <= h; b++)
@@ -480,8 +499,6 @@ static GLuint light_on_sheet(u32 info, float &ox, float &oy, float &sx, float &s
                 const u8 *p = s + 4 * (SDL_clamp(b, 0, uh - 1) * w + SDL_clamp(a, 0, uw - 1));
                 px[(b + 1) * (w + 2) + a + 1] = (u32)SDL_min(p[2] * 2, 255) | (u32)SDL_min(p[1] * 2, 255) << 8 | (u32)SDL_min(p[0] * 2, 255) << 16 | (u32)SDL_min(p[3] * 2, 255) << 24;
             }
-        glActiveTexture(GL_TEXTURE0), glBindTexture(GL_TEXTURE_2D, sheet);
-        glTexSubImage2D(GL_TEXTURE_2D, 0, x - 1, y - 1, w + 2, h + 2, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
         M32(info + T_Bits) &= ~0x10u;
     }
     ox = (float)x / SHEET, oy = (float)y / SHEET, sx = (float)w / SHEET, sy = (float)h / SHEET;

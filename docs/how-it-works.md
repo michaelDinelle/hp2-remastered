@@ -26,7 +26,7 @@ The game's rules are written in UnrealScript, and those scripts still run as the
 | `src/aim.cpp` | Finds what a spell is meant for: one tap instead of steering a cursor |
 | `src/letters.mm` | The game's fonts, drawn again |
 | `tools/skin.py` | The stone, the serpent and the golden frames of the menus, made from your copy |
-| `src/pack.cpp`, `lib/blood` | The game's files at half their size and the same to the bit, unpacked while they are read: pictures, voices each in their own way. Made from [`blood`](https://github.com/michaelDinelle/kq8-remastered/tree/main/blood) in the King's Quest repository |
+| `src/pack.cpp`, `lib/blood` | The game's files at half their size and the same to the bit, unpacked while they are read: pictures, voices each in their own way. `art/ahead.txt` says what each level reads, so that it is ready in time; `tools/ahead.py` makes it from test runs. Made from [`blood`](https://github.com/michaelDinelle/kq8-remastered/tree/main/blood) in the King's Quest repository |
 | `art/ahead.txt` | What each level reads, and where, so that all cores can start on it at once. Made by `tools/ahead.py` |
 | `src/menu.cpp`, `ui.cpp` | Start menu, options, saved games, subtitles, the pointer; the butterfly beside the start menu is ours, all other art is the game's |
 | `src/touch.cpp` | Fingers |
