@@ -106,9 +106,9 @@ static void make_faces() {
         u32 here = obj(player(), "XLevel");
         if (now - looked > .5 || level != levels) {
             actors.clear(), looked = now, level = levels;
-            static std::map<u32, bool> pawns;
+            static Cache<std::map<u32, bool>> pawns;
             each_object([&](u32 o) {
-                auto [c, fresh] = pawns.try_emplace(class_of(o), false);
+                auto [c, fresh] = pawns.now().try_emplace(class_of(o), false);
                 if (fresh) c->second = is_a(o, "Pawn");
                 if (c->second && obj(o, "XLevel") == here && !flag(o, "bHidden") && plays_malfoy(o)) actors.push_back(o);
             });

@@ -62,8 +62,8 @@ Draco's lines, moves and scenes, with a face that reacts. Draco is still the def
 | **Move** | W A S D or arrows | Left stick | Stick on the left; the view follows |
 | **Look** | Mouse | Right stick | Drag anywhere |
 | **Cast** | Left button | X, right trigger | Tap the wand, or the thing itself |
-| **Jump** | Right button | A | Arrow |
-| **Drink a potion, next spell in a duel** | Space | Y | Flask, when you have one; tap a spell |
+| **Jump, next spell in a duel** | Space or right button | A | Arrow; tap a spell |
+| **Drink a potion** | Q | Y | Flask, when you have one |
 | **Map, menu** | Tab, Esc | Back, Start | Star, book |
 | **Skip a scene** | Enter | B | *Skip* |
 

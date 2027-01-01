@@ -144,10 +144,11 @@ static void start() {
         for (float &v : filter[p]) v /= sum;
     }
     if (filming()) return;
-    if (hidden) setenv("SDL_AUDIO_DRIVER", "dummy", 1);
+    if (hidden) SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy"); // tests are never heard. Not by setenv: SDL has read the environment by now
     SDL_AudioSpec spec = {SDL_AUDIO_F32, 2, 48000};
     if (!SDL_InitSubSystem(SDL_INIT_AUDIO) || !(out = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, feed, nullptr)))
         return logf_("no sound: %s\n", SDL_GetError());
+    logf_("sound goes to %s\n", SDL_GetCurrentAudioDriver());
     SDL_ResumeAudioStreamDevice(out);
 }
 static void set(Source &s, u32 what, const float *v) {

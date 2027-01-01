@@ -6,7 +6,18 @@
 
 std::string name_of(u32 object);
 std::string name_at(u32 address); // of a variable that holds a name
+bool name_lives(u32 address);     // or has the engine freed it? For tests
 u32 fname(const char *name); // the number the engine knows a name by
+// What is remembered by an address of the engine's: a class, a function, a name. When a level goes the engine frees those nobody
+// uses, and something else comes to lie there: so after each sweep a Cache starts anew.
+extern int sweeps;
+template <class M> struct Cache : M {
+    int at = 0;
+    M &now() {
+        if (at != sweeps) this->clear(), at = sweeps;
+        return *this;
+    }
+};
 u32 class_of(u32 object);
 bool is_a(u32 object, const char *cls);
 u32 var(u32 object, const char *name, u32 *mask = nullptr); // address of a variable, 0 if there is none

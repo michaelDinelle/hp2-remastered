@@ -827,8 +827,8 @@ static void line_models() {
     static bool off = getenv("COS_HOLLOW");
     if (off) return;
     each_object([](u32 o) {
-        static std::unordered_map<u32, bool> models;
-        auto [c, fresh] = models.try_emplace(class_of(o), false);
+        static Cache<std::unordered_map<u32, bool>> models;
+        auto [c, fresh] = models.now().try_emplace(class_of(o), false);
         if (fresh) c->second = is_a(o, "LodMesh");
         if (!c->second) return;
         static bool coarse = getenv("COS_COARSE");
@@ -853,9 +853,9 @@ void flat(float x, float y, float w, float h, u32 color);
 static bool wide_page(u32 frame, u32 info, float z) {
     static const char *pages[][2] = {{"HPStoryTextureBackground", "page-story.png"}, {"HPLevelInfoBackground", ""},
                                      {"FEFolioBackTexture", "page-folio.png"}, {"FEFolioHarryTexture", "page-harry.png"}, {"FEQuidBackTexture", "page-quidditch.png"}, {"FEBookTexture", nullptr}};
-    static std::unordered_map<u32, int> known; // by name. 0: none of them; else page and piece
+    static Cache<std::unordered_map<u32, int>> known; // by name. 0: none of them; else page and piece
     if (width <= 640 || old_look) return false;
-    auto [i, fresh] = known.try_emplace(M32(M32(info) + 0x20), 0);
+    auto [i, fresh] = known.now().try_emplace(M32(M32(info) + 0x20), 0);
     if (fresh)
         for (int p = 0; p < (int)SDL_arraysize(pages); p++)
             if (std::string n = name_of(M32(info)); !strncasecmp(n.c_str(), pages[p][0], strlen(pages[p][0]))) i->second = p * 10 + atoi(n.c_str() + strlen(pages[p][0]));

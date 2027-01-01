@@ -49,7 +49,7 @@ static void press(int i, bool on, bool tapped = false) {
     if (HP == 1 && flying() && i <= B_JUMP) return play_button(i == B_CAST ? 1 : 0, on); // faster; slower
     if (i == B_CAST) on ? play_button(0, true) : aim_let(tapped);
     if (i == B_JUMP) play_button(1, on);
-    if (i == B_POTION) play_key(32, on);
+    if (i == B_POTION) play_key('Q', on);
     if (i == B_MAP) play_key(9, on);
     if (i == B_MENU && !on) tap_key(27);
 }

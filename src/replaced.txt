@@ -22,6 +22,7 @@ D3DDrv ?DrawComplexSurface@UD3DRenderDevice@@UAEXPAUFSceneNode@@AAUFSurfaceInfo@
 D3DDrv ?DrawComplexSurface@UD3DRenderDevice@@UAEXPAUFSceneNode@@AAUFSurfaceInfo@@AAUFSurfaceFacet@@@Z ren_DrawComplexSurface_2001
 D3DDrv ?PushHit@UD3DRenderDevice@@UAEXPBEH@Z ren_PushHit
 Core ?CallFunction@UObject@@UAEXAAUFFrame@@QAXPAVUFunction@@@Z script_call
+Core ?CollectGarbage@UObject@@SAXK@Z sweep
 Engine ?ComputeRenderSize@FSceneNode@@QAEXXZ frame_size
 Render ?CreateMasterFrame@URender@@UAEPAUFSceneNode@@PAVUViewport@@VFVector@@VFRotator@@PAUFScreenBounds@@@Z frame_master
 Engine ?Tick@UTexture@@UAEXM@Z texture_tick

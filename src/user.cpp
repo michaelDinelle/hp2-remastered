@@ -333,6 +333,11 @@ static void script() {
         else if (!strcmp(c, "text")) for (; *a; a++) post(focus, WM_CHAR, *a, 1);
         else if (!strcmp(c, "exec")) console(a);
         else if (!strcmp(c, "run")) run(player(), a);
+        else if (!strcmp(c, "names")) // by which the things of a level call each other
+            each_actor([](u32 o) {
+                for (auto f : {"Tag", "Event", "Group"})
+                    if (!name_lives(var(o, f))) logf_("FREED %s %s\n", name_of(o).c_str(), f);
+                logf_("NAMES %s %s %s %s\n", name_of(o).c_str(), name_at(var(o, "Tag")).c_str(), name_at(var(o, "Event")).c_str(), name_at(var(o, "Group")).c_str()); });
         else if (!strcmp(c, "give")) { // give StatusGroupPotions StatusItemWiggenwell 3
             char group[64] = {}, item[64] = {};
             sscanf(a, "%63s %63s %d", group, item, &x);
@@ -543,7 +548,7 @@ static void pad_button(int b, bool on) {
     case SDL_GAMEPAD_BUTTON_SOUTH: return menu ? key(13, on) : button(1, on); // jump
     case SDL_GAMEPAD_BUTTON_EAST: return key(menu ? 27 : 13, on);              // back, or skip a scene
     case SDL_GAMEPAD_BUTTON_WEST: return button(0, on);                        // cast
-    case SDL_GAMEPAD_BUTTON_NORTH: return key(menu_open() ? 46 : 32, on);      // potion; delete
+    case SDL_GAMEPAD_BUTTON_NORTH: return key(menu_open() ? 46 : HP == 2 ? 'Q' : 32, on); // potion; delete
     case SDL_GAMEPAD_BUTTON_START: return key(27, on);
     case SDL_GAMEPAD_BUTTON_BACK: return key(9, on); // map
     case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: return menu_open() ? key('Q', on) : key(32, on);

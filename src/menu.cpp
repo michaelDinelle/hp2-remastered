@@ -747,6 +747,9 @@ static void scene_words() { // what is said, in the middle and clear of the edge
             size_t b = words[i].find('>', a);
             words[i].erase(a, b == std::string::npos ? b : b - a + 1);
         }
+        static const std::string drink = "press space bar"; // Snape's lesson. Space jumps now
+        if (size_t a = HP == 2 ? words[i].find(drink) : std::string::npos; a != std::string::npos)
+            words[i].replace(a, drink.size(), pad_used() ? "press Y" : touch ? "tap the flask" : "press " + keys_for({"", "Button bDrinkWiggenwell"}));
         if (words[i].find_first_not_of(' ') == std::string::npos || !settings.subtitles) continue;
         static const char *large = getenv("COS_WORDS"); // for films to be seen on a phone
         const float size = large ? atof(large) : 19, step = large ? size * 1.2f : 24;

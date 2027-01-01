@@ -20,8 +20,8 @@ static u32 find_field(u32 cls, const char *name) {
         std::string n;
         bool operator<(const Key &o) const { return c != o.c ? c < o.c : n < o.n; }
     };
-    static std::map<Key, u32> known;
-    auto [i, fresh] = known.try_emplace({cls, name}, 0);
+    static Cache<std::map<Key, u32>> known;
+    auto [i, fresh] = known.now().try_emplace({cls, name}, 0);
     if (fresh)
         for (u32 s = cls; s && !i->second; s = M32(s + F_Super))
             for (u32 f = M32(s + S_Children); f; f = M32(f + F_Next))
@@ -97,9 +97,14 @@ u32 load_object(const char *cls, const char *name) {
     if (i->second) guest_call(root, {}, i->second); // or it is thrown away with the level
     return i->second;
 }
+bool name_lives(u32 address) {
+    static u32 all = core("?Names@FName@@0V?$TArray@PAUFNameEntry@@@@A");
+    u32 e = address ? M32(address) : 0;
+    return !e || (M32(e) < M32(all + 4) && M32(M32(all) + 4 * M32(e)) == e);
+}
 u32 fname(const char *n) {
-    static std::map<std::string, u32> made;
-    auto [i, fresh] = made.try_emplace(n, 0);
+    static Cache<std::map<std::string, u32>> made;
+    auto [i, fresh] = made.now().try_emplace(n, 0);
     if (fresh) {
         static u32 at = gmalloc(8);
         u32 w = gwide(n);
@@ -147,6 +152,8 @@ void loop_anim(u32 o, const char *move) {
 }
 
 // --- hooks ---
+int sweeps;
+void sweep(Ctx *c) { sweeps++, sweep_game(c); }
 struct Hook {
     std::string cls;
     void (*around)(Call &);
@@ -160,10 +167,10 @@ void Call::go() { script_call_game(c); }
 void script_call(Ctx *c) {
     static bool show = getenv("COS_CALLS");
     static int depth;
-    static std::unordered_map<u32, std::vector<Hook> *> known; // by function, so that nearly all calls cost one look
+    static Cache<std::unordered_map<u32, std::vector<Hook> *>> known; // by function, so that nearly all calls cost one look
     u32 self = c->r[ECX], fn = M32(c->r[ESP] + 12);
     if (show) logf_("%*s%s.%s\n", depth, "", name_of(self).c_str(), name_of(fn).c_str());
-    auto [i, fresh] = known.try_emplace(fn, nullptr);
+    auto [i, fresh] = known.now().try_emplace(fn, nullptr);
     if (fresh)
         if (auto h = hooks().find(name_of(fn)); h != hooks().end()) i->second = &h->second;
     depth++;

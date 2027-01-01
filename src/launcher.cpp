@@ -293,17 +293,19 @@ static void parse(Ini &ini, const std::vector<u8> &d) {
         }
     }
 }
-static void modern_keys(Ini &f) { // once: today's hands are on W A S D. Afterwards they are the player's own
-    static const Section keys = {{"W", "MoveForward | Button bBroomPitchUp"}, {"S", "MoveBackward | Button bBroomPitchDown"},
+static void modern_keys(Ini &f) { // once: today's hands are on W A S D, and Space jumps. Afterwards they are the player's own
+    static const Section first = {{"W", "MoveForward | Button bBroomPitchUp"}, {"S", "MoveBackward | Button bBroomPitchDown"},
                                  {"A", "RotLeft | StrafeLeft | Button bBroomYawLeft"}, {"D", "RotRight | StrafeRight | Button bBroomYawRight"},
-                                 {"Space", "Jump | Button bBroomBoost"}, {"Shift", "Button bBroomBrake"}, {"Enter", ""}, {"Z", ""}};
+                                 {"Space", "Jump | Button bBroomBoost"}, {"Shift", "Button bBroomBrake"}, {"Enter", ""}, {"Z", ""}},
+                         second = {{"Space", "Jump | Button bBroomAction | Button bDuelCycleSpell"}}; // as the right mouse button. It drank potions, as Q does
     for (auto &[name, s] : f.sections)
         if (same(name, "Remaster")) return;
     for (auto &[name, s] : f.sections) {
         if (!same(name, "Engine.Input")) continue;
-        for (auto &k : keys) {
+        for (auto &k : HP == 1 ? first : second) {
             auto i = std::find_if(s.begin(), s.end(), [&](auto &x) { return same(x.first, k.first); });
-            i == s.end() ? s.push_back(k) : void(i->second = k.second);
+            if (i == s.end()) s.push_back(k);
+            else if (HP == 1 || same(i->second, "Button bDrinkWiggenwell | button bDuelCycleSpell")) i->second = k.second;
         }
         f.sections.push_back({"Remaster", {{"Keys", "1"}}}), f.changed = true;
         return;
@@ -325,7 +327,7 @@ static Ini *ini(u32 o, u32 name, bool make = false) {
         bool there = read_file(f.path, d);
         if (there) parse(f, d);
         else if (!make) return nullptr;
-        if (HP == 1 && key.size() > 9 && !key.compare(key.size() - 9, 9, "/user.ini")) modern_keys(f);
+        if (key.size() > 9 && !key.compare(key.size() - 9, 9, "/user.ini")) modern_keys(f);
         i = c.files.emplace(key, f).first;
     }
     return &i->second;
