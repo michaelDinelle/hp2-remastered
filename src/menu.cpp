@@ -185,7 +185,7 @@ static std::string place_of(int n) { // the level a saved game is in
     if (FILE *f = fopen((slot_dir(n) + "/place.txt").c_str(), "r")) fgets(b, 100, f), fclose(f);
     return b;
 }
-static std::string loaded_place;
+std::string loaded_place;
 static std::string level_here() { // once it is loaded from a saved game the engine calls it by that file's name
     std::string n = name_of(M32(obj(player(), "XLevel") + 0x18));
     return strncasecmp(n.c_str(), "save", 4) ? n : loaded_place;

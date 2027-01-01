@@ -45,12 +45,16 @@ static u32 make_malloc() {
 }
 
 // --- what it reports ---
-extern std::string bound_for; // menu.cpp
+extern std::string bound_for, loaded_place; // menu.cpp
 std::string art_dir();
 int levels;
 static void report(const std::string &s) {
     if (HP == 1 && s.compare(0, 10, "NextURL = ") == 0) bound_for = s.substr(10); // its loading screen has just been shown
-    if (s.compare(0, 9, "LoadMap: ") == 0) level_begins(s.substr(9, s.find_first_of(".?", 9) - 9), game_dir, art_dir() + "ahead.txt");
+    if (s.compare(0, 9, "LoadMap: ") == 0) {
+        std::string level = s.substr(9, s.find_first_of(".?", 9) - 9);
+        if (!strncasecmp(level.c_str(), "save", 4)) level = loaded_place.substr(0, loaded_place.find('.')); // a level out of a saved game
+        level_begins(level, game_dir, art_dir() + "ahead.txt");
+    }
     if (s.compare(0, 10, "Load time ") == 0) level_there();
     levels += s.compare(0, 10, "Load time ") == 0; // it is there. At "LoadMap: " a last picture of the old one is still to come
     static bool show = getenv("COS_LOG");
