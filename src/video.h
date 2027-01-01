@@ -3,6 +3,7 @@
 extern SDL_Window *window; // the one real window
 extern bool hidden;        // for tests: nothing on the screen, no sound
 void make_window(int w, int h);
+void sound_ready(); // before anything is opened to play on
 extern int width, height;          // the game's own picture: 480 lines
 void check_shape();                // call it often: follows the window
 void keep_beat(bool now = false); // with the screen the window is on

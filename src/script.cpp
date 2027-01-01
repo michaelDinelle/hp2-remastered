@@ -153,7 +153,13 @@ void loop_anim(u32 o, const char *move) {
 
 // --- hooks ---
 int sweeps;
-void sweep(Ctx *c) { sweeps++, sweep_game(c); }
+void sweep(Ctx *c) { // the first is between the empty level every start begins with and the one behind the start menu: there is nothing to throw away yet
+    if (!sweeps++) return void(c->r[ESP] += 4);
+    extern bool sweeping; // quick.cpp
+    sweeping = true;
+    sweep_game(c);
+    sweeping = false;
+}
 struct Hook {
     std::string cls;
     void (*around)(Call &);

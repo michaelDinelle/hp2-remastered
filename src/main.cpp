@@ -2,18 +2,28 @@
 #include "rt.h"
 #include "pack.h"
 #include "video.h"
+#include "menu.h"
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <condition_variable>
 #include <execinfo.h>
+#include <future>
+#include <mach/mach_time.h>
 #include <map>
 #include <mutex>
 #include <signal.h>
 #include <stdarg.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <thread>
 #include <time.h>
 #include <unistd.h>
+#if TARGET_OS_OSX
+#include <CoreGraphics/CoreGraphics.h>
+#include <OpenGL/OpenGL.h>
+#include <OpenGL/gl3.h>
+#include <objc/runtime.h>
+#endif
 
 thread_local Ctx *cur;
 bool trace;
@@ -215,8 +225,13 @@ void run_guest_thread(u32 fn, u32 arg) {
     cur = nullptr;
 }
 u64 now_ns() { return filming() ? film_clock() : SDL_GetTicksNS() + 1000000000; }
+// A processor of exactly 1000 MHz. The engine asks for it a million times a second: this is the same time as above by a shorter way.
+u64 cpu_cycles() {
+    static const mach_timebase_info_data_t unit = [] { mach_timebase_info_data_t u; return mach_timebase_info(&u), u; }();
+    static const u64 ahead = SDL_GetTicksNS() + 1000000000 - mach_absolute_time() * unit.numer / unit.denom;
+    return filming() ? film_clock() : mach_absolute_time() * unit.numer / unit.denom + ahead;
+}
 u32 ticks() { return (u32)(now_ns() / 1000000); }
-u64 cpu_cycles() { return now_ns(); } // a processor of exactly 1000 MHz
 double load80(u32 a) {
     u64 m = M64(a);
     u16 se = M16(a + 8);
@@ -280,7 +295,35 @@ u32 load_library(const std::string &path) {
     return 0;
 }
 
+// What macOS does when a window opens takes longer than much of the rest. Other cores can do a part of it before it is asked for: the graphics
+// driver gets loaded for a context nobody uses, and the screens say what they can do.
+static void wake_up() {
+#if TARGET_OS_OSX
+    if (Method m = class_getClassMethod(objc_getClass("NSWritingToolsCoordinator"), sel_registerName("isWritingToolsAvailable")))
+        method_setImplementation(m, (IMP) + [](id, SEL) -> bool { return false; }); // looked for at every start, for a menu that a game does not need
+    std::thread([] {
+        CGLPixelFormatAttribute want[] = {kCGLPFAOpenGLProfile, (CGLPixelFormatAttribute)kCGLOGLPVersion_GL4_Core, kCGLPFADoubleBuffer, kCGLPFAAccelerated, {}};
+        CGLPixelFormatObj f = nullptr;
+        CGLContextObj c = nullptr;
+        GLint n;
+        if (CGLChoosePixelFormat(want, &f, &n) || !f) return;
+        if (!CGLCreateContext(f, nullptr, &c)) {
+            CGLSetCurrentContext(c), glGetString(GL_VERSION), CGLSetCurrentContext(nullptr);
+            CGLDestroyContext(c);
+        }
+        CGLDestroyPixelFormat(f);
+    }).detach();
+    std::thread([] {
+        CGDirectDisplayID d[16];
+        uint32_t n = 0;
+        CGGetActiveDisplayList(16, d, &n);
+        for (uint32_t i = 0; i < n; i++)
+            if (CFArrayRef a = CGDisplayCopyAllDisplayModes(d[i], nullptr)) CFRelease(a);
+    }).detach();
+#endif
+}
 int main(int argc, char **argv) {
+    wake_up();
     setvbuf(stderr, nullptr, _IOLBF, 0);
     std::string where = argc > 1 ? argv[1] : "";
     if (argc < 2) { // opened as an app: the game lies next to it, the player's own files in the Library
@@ -308,8 +351,16 @@ int main(int argc, char **argv) {
     sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
     for (int s : {SIGSEGV, SIGBUS, SIGILL, SIGTRAP, SIGFPE, SIGABRT}) sigaction(s, &sa, 0);
 
+    only_starts = true;
     level_begins("", game_dir, art_dir() + "ahead.txt"); // what every start reads
-    for (const Module *m = modules; m->name; m++) load_image(*m);
+    auto images = std::async(std::launch::async, [] {
+        for (const Module *m = modules; m->name; m++) load_image(*m);
+    });
+    make_window(640, 480); // only this thread may do it, and it takes as long as all the unpacking: the other cores do that meanwhile
+    images.get();
+    pictures_ahead();
+    if (HP == 1 && (argc < 3 || !strcmp(argv[2], "title"))) // now the level behind the start menu, which comes right after the empty one
+        level_begins(std::string(START_LEVEL).substr(0, strcspn(START_LEVEL, ".")), game_dir, art_dir() + "ahead.txt");
     code_map = (Fn *)calloc(CODE_HI - CODE_LO, sizeof(Fn));
     for (const CodeEntry *e = code_table; e->a; e++) code_map[e->a - CODE_LO] = e->f;
     for (const LinkEntry *l = link_table; l->iat; l++) M32(l->iat) = l->to;

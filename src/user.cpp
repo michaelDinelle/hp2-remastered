@@ -6,6 +6,7 @@
 #include "touch.h"
 #include "aim.h"
 #include "first.h"
+#include <future>
 #include <deque>
 #include <functional>
 #include <map>
@@ -43,10 +44,16 @@ static void post(u32 h, u32 m, u32 w, u32 l) { queue.push_back({h, m, w, l, tick
 static std::string class_name(u32 p) { return p < 0x10000 ? "#" + std::to_string(p) : utf8(p); }
 static u32 pack(int a, int b) { return (u16)a | (u32)(u16)b << 16; }
 
+static std::future<void> sound_awake;
+void sound_ready() {
+    if (sound_awake.valid()) sound_awake.wait();
+}
 void make_window(int w, int h) {
     if (window) return;
     if (hidden) SDL_SetHint(SDL_HINT_MAC_BACKGROUND_APP, "1");
+    if (hidden) SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy"); // tests are never heard. Not by setenv: SDL has read the environment by now
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_GAMEPAD)) fatal("no video: %s", SDL_GetError());
+    if (!PAD) sound_awake = std::async(std::launch::async, [] { SDL_InitSubSystem(SDL_INIT_AUDIO); }); // the system's sound service takes its time
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, PAD ? 3 : 4);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, PAD ? 0 : 1);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, PAD ? SDL_GL_CONTEXT_PROFILE_ES : SDL_GL_CONTEXT_PROFILE_CORE);

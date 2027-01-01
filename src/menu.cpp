@@ -10,6 +10,7 @@
 #include <dirent.h>
 #include <filesystem>
 #include <functional>
+#include <future>
 #include <map>
 #include <stdarg.h>
 #include <sys/stat.h>
@@ -52,15 +53,23 @@ std::string art_dir() {
     if (const char *e = getenv("COS_ART")) d = e;
     return d;
 }
+static SDL_Surface *read_picture(const std::string &name) {
+    SDL_Surface *s = SDL_LoadPNG((art_dir() + name).c_str()), *c = s ? SDL_ConvertSurface(s, SDL_PIXELFORMAT_ABGR8888) : nullptr;
+    SDL_DestroySurface(s);
+    return c;
+}
+static std::map<std::string, std::future<SDL_Surface *>> coming;
+void pictures_ahead() { // those of the start menu: the other cores read them while the first level loads
+    for (const char *name : {"title.png", "butterfly.png", "pointer.png", "dot.png"}) coming[name] = std::async(std::launch::async, read_picture, std::string(name));
+}
 const Picture &our_picture(const char *name) {
     static std::map<std::string, Picture> known;
     auto [i, fresh] = known.try_emplace(name);
     if (fresh)
-        if (SDL_Surface *s = SDL_LoadPNG((art_dir() + name).c_str())) {
-            SDL_Surface *c = SDL_ConvertSurface(s, SDL_PIXELFORMAT_ABGR8888);
-            i->second = make_picture(c->pixels, c->w, c->h);
+        if (SDL_Surface *s = coming[name].valid() ? coming[name].get() : read_picture(name)) {
+            i->second = make_picture(s->pixels, s->w, s->h);
             glTexParameterf(GL_TEXTURE_2D, 0x84FE, 16); // it turns: narrow does not mean small
-            SDL_DestroySurface(s), SDL_DestroySurface(c);
+            SDL_DestroySurface(s);
         }
     return i->second;
 }

@@ -15,6 +15,7 @@ The game believes it has 4 GB of memory of its own, at a fixed distance in ours,
 | `src/render.cpp` | The graphics driver, in OpenGL 4.1 or ES 3. All light pictures lie on one sheet, so that walls of one kind are drawn together |
 | `src/sound.cpp` | OpenAL and Ogg Vorbis |
 | `src/launcher.cpp` | What `Game.exe` did: memory, settings, start, main loop; and the files in which levels remember what you did there |
+| `src/quick.cpp` | Parts of the engine that do the same as before, but quicker: sorting what was just loaded, and marking what is still in use when a level goes. Both were checked against the engine's own, side by side in the same game |
 
 ## The remaster
 

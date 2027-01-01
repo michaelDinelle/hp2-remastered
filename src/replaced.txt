@@ -60,3 +60,6 @@ Galaxy +16e30 glx_unload
 Galaxy +17080 glx_nothing
 # the contents of a sound stay in its file until it is heard
 Engine ?Serialize@USound@@UAEXAAVFArchive@@@Z snd_read
+# the same as before, but quicker: src/quick.cpp
+Core =8b4c240881ec1801000083f9020f8c????????8b84241c010000 sort_loaded
+Core ?SerializeBin@UStruct@@UAEXAAVFArchive@@PAE@Z read_variables

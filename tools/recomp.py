@@ -3,7 +3,7 @@ Usage: recomp.py SYSTEM_FOLDER OUTDIR. The generated code derives from your own 
 Every core takes its share: the code is dealt out in blocks, each worker follows the paths that begin in its own, hands on those
 that lead elsewhere, and at the end writes the functions it already knows."""
 
-import sys, struct, collections, gc, os, pathlib, pefile
+import sys, struct, collections, gc, os, pathlib, re, pefile
 from multiprocessing import get_context
 from capstone import *
 from capstone.x86 import *
@@ -74,6 +74,19 @@ for lib, base in MODULES.items():
                 imp_idx[slot] = len(imports)
                 imports.append((slot, f'{dll}!{n}'))
 u32 = lambda a: struct.unpack_from('<I', im, a - B)[0]
+
+
+def find(pattern):  # the place of these bytes, ?? for any. They must be there once
+    found = [m.start() + B for m in re.finditer(b''.join(b'.' if x == '??' else re.escape(bytes.fromhex(x)) for x in re.findall('..', pattern)), im, re.S)]
+    if len(found) != 1:
+        sys.exit(f'{len(found)} places with {pattern}')
+    return found[0]
+
+
+# For each of a thousand classes the engine finds out which variables could go over a network together: every one compared with all before it.
+# This is a game for one player. Its editor leaves that out, too, with the jump that this test decides
+im[find('f6423c200f84????????391d') + 3 - B] = 0
+im[find('2bc683f80a72') + 4 - B] = 2  # the engine measures the processor three times for 10 ms at every start. Our side keeps it at exactly 1000 MHz
 md = Cs(CS_ARCH_X86, CS_MODE_32)
 md.detail = True
 PATCHES = {}  # address -> C++ to run just before the instruction there
@@ -899,7 +912,9 @@ native = {}  # address -> name of our own function, from src/replaced.txt: "mang
 for line in (pathlib.Path(__file__).resolve().parents[1] / 'src/replaced.txt').read_text().splitlines():
     if line.strip() and line[0] != '#':
         lib, n, mine = line.split()
-        if n[0] == '+':  # one without a name, by its place in the library
+        if n[0] == '=':  # one without a name, by its first bytes
+            native[real(find(n[1:]))] = mine
+        elif n[0] == '+':  # or by its place in the library
             if lib in MODULES:
                 native[real(MODULES[lib] + int(n, 16))] = mine
         elif (lib.upper() + '.DLL', n) in exports:
@@ -917,7 +932,7 @@ def save(name, text):  # only what changed, so that only that is compiled again
 protos = ''.join(f'void f_{e:x}(Ctx*);' + ('\n' if n % 8 == 7 else '') for n, e in enumerate(es))
 protos += ''.join(f'void f_{e:x}_game(Ctx*);' for e in native)
 save('protos.h', '#include "cpu.h"\n' + protos)
-save('native.h', '#include "protos.h"\n' + ''.join(f'#define {n}_game f_{e:x}_game\n' for e, n in native.items()))
+save('native.h', '#include "protos.h"\n' + ''.join(f'#define {n}_game f_{e:x}_game\n#define {n}_at {e:#x}\n' for e, n in native.items()))
 written = {}
 for texts, called, strange, b, w in ask([(entries, tables, patched, native)] * WORKERS):
     written |= texts

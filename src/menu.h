@@ -12,6 +12,7 @@ void menu_wheel(float up);
 void menu_scroll(float by);             // a finger moves the list
 bool menu_slides();                     // the pointer is on a slider
 std::string game_text(const char *file, const std::string &key); // launcher.cpp: from its own texts
+void pictures_ahead();                  // in time for the first of these:
 void menu_draw();                       // once per picture, after the game's own drawing
 void open_start();                      // the title
 bool at_start();                        // it is there, or on its way

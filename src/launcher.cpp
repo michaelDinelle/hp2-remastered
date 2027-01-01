@@ -56,7 +56,7 @@ static void report(const std::string &s) {
         level_begins(level, game_dir, art_dir() + "ahead.txt");
         if (u32 c = console(), a = c ? var(c, "FadeoutTime") : 0; a) F32(a) = .2f; // the picture goes dark before anything is loaded. It was half a second, with every door
     }
-    if (s.compare(0, 10, "Load time ") == 0) level_there();
+    if (s.compare(0, 10, "Load time ") == 0 && (HP == 2 || s.compare(10, 6, "Entry:"))) level_there(); // what was fetched during the empty one is for the next
     levels += s.compare(0, 10, "Load time ") == 0; // it is there. At "LoadMap: " a last picture of the old one is still to come
     static bool show = getenv("COS_LOG");
     static std::set<std::string> said; // some scripts complain at every picture: once is enough
