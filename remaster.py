@@ -255,7 +255,7 @@ def compile_all(to, flags, first=False):
             if (
                 f.parent == GEN
             ):  # what hardly ever runs need not be fast; and the rest gains nothing from more than this, measured in the game
-                same += ['-O0'] if f.name.startswith('cold') else ['-O1', '-fno-vectorize', '-fno-slp-vectorize']
+                same += ['-Oz'] if f.name.startswith('cold') else ['-O1', '-fno-vectorize', '-fno-slp-vectorize']
             jobs.append(
                 [
                     'clang' if f.suffix == '.c' else 'clang++',
@@ -302,10 +302,11 @@ def link_mac(built):
     thin = []
     for to, flags, objects in built:
         exe = to / KEY
-        if not newer(exe, *objects):
+        blood = ROOT / 'lib/blood/mac.a'  # made for a newer macOS than ours, but pack.cpp fills the gap
+        if not newer(exe, *objects, blood):
             system = [x for f in ('OpenGL', 'AppKit', 'CoreText', 'CoreGraphics') for x in ('-framework', f)] + ['-lcompression']
             paths = ['-Wl,-rpath,@executable_path/../Frameworks', f'-Wl,-rpath,{BUILD}/mac']
-            run('clang++', *flags[:3], '-o', exe, *objects, f'-F{BUILD}/mac', '-framework', 'SDL3', *system, *paths)
+            run('clang++', *flags[:3], '-o', exe, *objects, *([blood, '-Wl,-w'] if 'arm64' in flags[:2] else []), f'-F{BUILD}/mac', '-framework', 'SDL3', *system, *paths)
         thin.append(exe)
     exe = BUILD / 'mac' / KEY
     run('lipo', '-create', *thin, '-output', exe)
@@ -337,14 +338,16 @@ def fill(to):
     trim(to)
 
 
-def trim(to):
+def trim(to, packed=True):
     """What the app holds, smaller by a third and the same to the bit: big files packed, other languages and doubled icons left out."""
     for f in [to / 'art/done', *(to / 'art').glob('icon.*'), *(f for f in (to / 'game/Textures').glob('*_utx') if not f.suffix.startswith(('.int', '.eng')))]:
         f.unlink(missing_ok=True)
-    run(sys.executable, '-I', ROOT / 'tools/pack.py', to / 'game', '.utx', '.u', '.unr', '.uax', '.umx', '.dll')
+    if packed:  # half as large, and the same to the bit: see blood/small in the King's Quest repository
+        small = shutil.copy(ROOT / 'lib/blood/small', BUILD)  # a copy, because macOS does not let a program run that came with a downloaded ZIP
+        run(small, '--unreal', to / 'game')
 
 
-def frame_mac(pictures):
+def frame_mac(pictures, packed):
     """The app without its program, put together while that is still being made."""
     new = BUILD / 'mac' / 'new.app'
     shutil.rmtree(new, ignore_errors=True)
@@ -359,7 +362,7 @@ def frame_mac(pictures):
     for f in (GAME / 'System').glob('Malfoid.*'):  # she was made in the meantime
         shutil.copy(f, new / 'Contents/Resources/game/System')
     clone(ART, new / 'Contents/Resources/art')
-    trim(new / 'Contents/Resources')
+    trim(new / 'Contents/Resources', packed)
     shutil.copy(ART / 'icon.icns', new / 'Contents/Resources')
     return new
 
@@ -460,7 +463,7 @@ def main():
         unpack(copy)
         py = tools.result()
         pictures = side.submit(draw, py)
-        frame = o.target == 'mac' and not o.program and side.submit(frame_mac, pictures)
+        frame = o.target == 'mac' and not o.program and side.submit(frame_mac, pictures, not o.universal and platform.machine() == 'arm64')  # Blood does not know Intel Macs
         translate(py)
         [f.result() for f in ours]
         built = [(*b, compile_all(*b)) for b in builds]
@@ -469,7 +472,7 @@ def main():
         else:
             lib = BUILD / 'ipad' / 'libgame.a'
             lib.unlink(missing_ok=True)
-            run('ar', 'rcs', lib, *built[0][2])
+            run('libtool', '-static', '-no_warning_for_no_symbols', '-o', lib, *built[0][2], ROOT / 'lib/blood' / ('ios.a' if o.target == 'ipad' else 'simulator.a'))
         pictures.result()
     if o.target == 'mac':
         if o.program:

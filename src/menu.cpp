@@ -46,7 +46,7 @@ static float seconds() { return now_ns() / 1e9f; }
 bool menu_open() { return page != NONE; }
 
 // --- pictures of ours ---
-static std::string art_dir() {
+std::string art_dir() {
     const char *b = SDL_GetBasePath();
     std::string d = std::string(b ? b : "") + "art/";
     if (const char *e = getenv("COS_ART")) d = e;

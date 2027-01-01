@@ -72,6 +72,8 @@ std::string host_path(std::string p) {
 static u32 last_error;
 struct Handle {
     int file = -1;
+    Packed_ small; // a packed file, and where its reader is
+    int64_t at = 0;
     pthread_t thread = 0;
 };
 static std::map<u32, Handle> handles;
@@ -107,11 +109,11 @@ static u32 find_export(u32 lib, u32 name) {
 }
 static u32 open_file(const std::string &p, u32 access, u32 how) {
     static const int make[] = {0, O_CREAT | O_EXCL, O_CREAT | O_TRUNC, 0, O_CREAT, O_TRUNC};
-    int f = access & 0x40000000 || how != 3 ? -1 : open_packed_fd(host_path(p).c_str());
-    if (f < 0) f = open(host_path(p).c_str(), (access & 0x40000000 ? O_RDWR : O_RDONLY) | make[how > 5 ? 0 : how], 0644);
-    if (f < 0) return last_error = 2, -1;
+    Packed_ small = access & 0x40000000 || how != 3 ? nullptr : look_packed(host_path(p).c_str());
+    int f = small ? -1 : open(host_path(p).c_str(), (access & 0x40000000 ? O_RDWR : O_RDONLY) | make[how > 5 ? 0 : how], 0644);
+    if (f < 0 && !small) return last_error = 2, -1;
     u32 h = next_handle++;
-    handles[h].file = f;
+    handles[h].file = f, handles[h].small = small;
     return h;
 }
 
@@ -186,7 +188,13 @@ void init_kernel() {
     STD("CreateFileA", (u32 p, u32 access, u32, u32, u32 how, u32, u32) { return open_file(S(p), access, how); });
     STD("CreateFileW", (u32 p, u32 access, u32, u32, u32 how, u32, u32) { return open_file(utf8(p), access, how); });
     STD("ReadFile", (u32 h, u32 to, u32 n, u32 got, u32) -> u32 {
-        ssize_t k = handles.count(h) ? read(handles[h].file, &M8(to), n) : -1;
+        ssize_t k = -1;
+        if (handles.count(h) && handles[h].small) {
+            Handle &x = handles[h];
+            k = std::clamp<int64_t>(packed_size(*x.small) - x.at, 0, n);
+            if (read_packed(*x.small, x.at, &M8(to), k)) x.at += k;
+            else k = -1;
+        } else if (handles.count(h)) k = read(handles[h].file, &M8(to), n);
         if (got) M32(got) = k < 0 ? 0 : (u32)k;
         return k >= 0;
     });

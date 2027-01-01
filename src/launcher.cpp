@@ -46,9 +46,12 @@ static u32 make_malloc() {
 
 // --- what it reports ---
 extern std::string bound_for; // menu.cpp
+std::string art_dir();
 int levels;
 static void report(const std::string &s) {
     if (HP == 1 && s.compare(0, 10, "NextURL = ") == 0) bound_for = s.substr(10); // its loading screen has just been shown
+    if (s.compare(0, 9, "LoadMap: ") == 0) level_begins(s.substr(9, s.find_first_of(".?", 9) - 9), game_dir, art_dir() + "ahead.txt");
+    if (s.compare(0, 10, "Load time ") == 0) level_there();
     levels += s.compare(0, 10, "Load time ") == 0; // it is there. At "LoadMap: " a last picture of the old one is still to come
     static bool show = getenv("COS_LOG");
     static std::set<std::string> said; // some scripts complain at every picture: once is enough
@@ -75,7 +78,9 @@ static u32 make_warn() {
 struct Archive { // our part of one, by the address of its object
     std::string path;
     std::vector<u8> data;
+    Packed_ small; // instead of data, if the file is packed: only what is wanted is unpacked
     size_t at = 0;
+    size_t size() const { return small ? packed_size(*small) : data.size(); }
     bool write = false, bad = false;
 };
 static std::map<u32, Archive> archives;
@@ -111,8 +116,9 @@ static u32 make_archive(Archive &&a) {
                     if (a.at + n > a.data.size()) a.data.resize(a.at + n);
                     memcpy(&a.data[a.at], &M8(p), n);
                 } else {
-                    size_t k = a.at < a.data.size() ? std::min<size_t>(n, a.data.size() - a.at) : 0;
-                    memcpy(&M8(p), a.data.data() + a.at, k);
+                    size_t k = a.at < a.size() ? std::min<size_t>(n, a.size() - a.at) : 0;
+                    if (!a.small) memcpy(&M8(p), a.data.data() + a.at, k);
+                    else if (!read_packed(*a.small, a.at, &M8(p), k)) k = 0;
                     if (k < (size_t)n) memset(&M8(p + (u32)k), 0, n - k), M32(o + 0x2c) = 1;
                 }
                 a.at += n;
@@ -128,10 +134,10 @@ static u32 make_archive(Archive &&a) {
                 return o;
             }));
         put(10, METHOD((u32 o) { return (u32)((Archive *)M64(o + 0x30))->at; }));
-        put(11, METHOD((u32 o) { return (u32)((Archive *)M64(o + 0x30))->data.size(); }));
+        put(11, METHOD((u32 o) { return (u32)((Archive *)M64(o + 0x30))->size(); }));
         put(12, METHOD((u32 o) -> u32 {
                 Archive &a = *(Archive *)M64(o + 0x30);
-                return a.at >= a.data.size();
+                return a.at >= a.size();
             }));
         put(13, METHOD((u32 o, u32 at) { ((Archive *)M64(o + 0x30))->at = at; }));
         put(19, METHOD((u32 o) -> u32 { return close_archive(o), !M32(o + 0x2c); }));
@@ -149,7 +155,7 @@ static u32 make_archive(Archive &&a) {
 static bool read_file(const std::string &p, std::vector<u8> &d) {
     struct stat s;
     if (stat(p.c_str(), &s) || S_ISDIR(s.st_mode)) return false;
-    return read_packed(p.c_str(), d);
+    return read_whole(p.c_str(), d);
 }
 static bool make_folder(std::string p, bool tree) {
     while (p.size() > 1 && p.back() == '/') p.pop_back();
@@ -194,7 +200,7 @@ static u32 make_files() {
         METHOD((u32, u32 p, u32 flags, u32) -> u32 {
             Archive a;
             a.path = path(p);
-            if (!read_file(a.path, a.data)) {
+            if (!(a.small = look_packed(a.path.c_str())) && !read_file(a.path, a.data)) {
                 if (flags & 1) fatal("cannot read %s", a.path.c_str());
                 return 0;
             }

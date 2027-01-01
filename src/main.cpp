@@ -232,10 +232,11 @@ void store80(u32 a, double v) {
 }
 
 // --- libraries ---
+std::string art_dir();
 static void load_image(const Module &m) {
     std::string path = host_path(std::string(m.name) + ".dll");
     std::vector<u8> d;
-    if (!read_packed(path.c_str(), d)) fatal("cannot open %s", path.c_str());
+    if (!read_whole(path.c_str(), d)) fatal("cannot open %s", path.c_str());
     auto r32 = [&](u32 o) {
         u32 v;
         memcpy(&v, &d[o], 4);
@@ -307,6 +308,7 @@ int main(int argc, char **argv) {
     sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
     for (int s : {SIGSEGV, SIGBUS, SIGILL, SIGTRAP, SIGFPE, SIGABRT}) sigaction(s, &sa, 0);
 
+    level_begins("", game_dir, art_dir() + "ahead.txt"); // what every start reads
     for (const Module *m = modules; m->name; m++) load_image(*m);
     code_map = (Fn *)calloc(CODE_HI - CODE_LO, sizeof(Fn));
     for (const CodeEntry *e = code_table; e->a; e++) code_map[e->a - CODE_LO] = e->f;
