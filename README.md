@@ -77,7 +77,7 @@ Every key can be changed under *Options, Controls*.
 - **Not tried yet:** a real controller. **Not made yet:** Windows.
 - **Something broke?** [Open an issue](../../issues) with the report from *Library/Application Support/Chamber of Secrets*.
 
-Curious? [How it works](docs/how-it-works.md). Another game? The [remaster-game](https://github.com/michaelDinelle/remaster-game) skill teaches your agent. Made the same way: [King's Quest: Mask of Eternity](https://github.com/michaelDinelle/kq8-remastered) and [Philosopher's Stone](https://github.com/michaelDinelle/hp1-remastered).
+Curious? [How it works](docs/how-it-works.md). Another game? The [remaster-anything](https://github.com/michaelDinelle/remaster-anything) skill teaches your agent. Made the same way: [Philosopher's Stone](https://github.com/michaelDinelle/hp1-remastered), [Prisoner of Azkaban](https://github.com/michaelDinelle/hp3-remastered) and [King's Quest: Mask of Eternity](https://github.com/michaelDinelle/kq8-remastered).
 
 ## Fair and square
 
